@@ -35,17 +35,17 @@ public final class ClipStore: @unchecked Sendable {
   private var _settings: Settings
   private let regexFilter: RegexFilter
   private var lastOwnWrite: (itemID: ItemID, changeCount: Int)?
-  /// The last copy that merged into an older clip, and what it changed there: see `takeBack`.
-  private var lastMerge: (clip: String, at: Double, previousTime: Double, previousApp: String?)?
+  internal let joins = JoinedCopies()
   /// How many clips the last run had staged for deletion, and this one deleted when it opened the store.
   public private(set) var deletedAtLaunch = 0
   /// The last half of a copy that joined an older clip, and that clip: see `current`. `isClip`: the half
   /// only equalled a clip that was there before, which stays one of its own.
   private var lastJoin: (half: ItemID, clip: ItemID, isClip: Bool)?
   /// Copies whose date is too early for when they came, in the order they came, each with the date of the
-  /// clip it came after. The limits remove clips in that order. Not kept over a restart.
+  /// clip it came after. The limits remove clips in that order. Kept over a restart: see `keepMisdated`.
   private(set) var misdated: [(id: String, place: Double)] = []
   private var _lastDropped: [DroppedRepresentation] = []
+  private var _lastMissing: Set<NamedFormat> = []
   private var erasureCheckpointPending = false
   private var rebuildStepsSinceMaintenance = 0
   private var rebuildStartedAt: TimeInterval?
@@ -125,8 +125,9 @@ public final class ClipStore: @unchecked Sendable {
 
   internal func pendingDeleteSnapshot() -> (ids: [String], version: Int) {
     lock.withLock {
-      // Secrets that are still to go are hidden whatever becomes of their staged delete.
-      var all = removals.ids
+      // Secrets that are still to go are hidden whatever becomes of their staged delete. So are clips that
+      // still have something of one.
+      var all = removals.ids.union(joins.ids)
       guard !pendingDeleteTokens.isEmpty || !all.isEmpty else { return ([], pendingDeleteVersion) }
       for ids in pendingDeleteTokens.values { all.formUnion(ids) }
       return (all.sorted(), pendingDeleteVersion)
@@ -136,11 +137,14 @@ public final class ClipStore: @unchecked Sendable {
   /// Whether a delete of this clip waits or runs; its row may still be there. Asks memory, not the database.
   public func isPendingDelete(_ id: ItemID) -> Bool {
     lock.withLock {
-      if removals.all[id] != nil { return true }
+      if removals.all[id] != nil || joins.all[id] != nil { return true }
       guard !pendingDeleteTokens.isEmpty else { return false }
       return pendingDeleteTokens.values.contains { $0.contains(id.rawValue) }
     }
   }
+
+  /// What `joins` hides has changed, so lists that were read before are out of date.
+  internal func hiddenChanged() { lock.withLock { pendingDeleteVersion &+= 1 } }
 
   internal static func pendingExclusionClause(
     column: String = "id", pending: [String]
@@ -192,9 +196,12 @@ public final class ClipStore: @unchecked Sendable {
     erasureCheckpointPending = blobs.exists(directory.appendingPathComponent("orbit.sqlite-wal"))
     do { db = try Schema.makeQueue(at: dbURL, blobs: blobs) } catch { throw reserve.cause(of: error) }
     db.add(transactionObserver: tally, extent: .databaseLifetime)
+    // Without it the limits go by the dates alone, which is no reason to keep the history shut.
+    misdated = (try? db.read(Self.keptMisdated)) ?? []
     deletedAtLaunch = try countStagedDeletes()
     try recoverStagedDeletesOnLaunch()
     resumeRemovals()
+    resumeWithdrawals()
     _ = try sweepOrphans()
     // With room, the first pass over the limits empties the log. On a full disk only the loan makes that possible.
     if loan != nil { checkpointAfterRemoval(required: false) }
@@ -286,10 +293,16 @@ public final class ClipStore: @unchecked Sendable {
     skipExistingHash: Bool,
     completing: ItemID? = nil,
     halfWasOlder: Bool = false,
-    isOrbitText: Bool = false
+    isOrbitText: Bool = false,
+    isPolled: Bool = false,
+    missing known: Set<NamedFormat> = []
   ) throws -> IngestOutcome? {
     let types = snapshot.allTypes
-    lock.withLock { _lastDropped = [] }
+    lock.withLock { (_lastDropped, _lastMissing) = ([], []) }
+    // Another copy is the newest one now, so nothing is added to the one before.
+    if isPolled, completing == nil { joins.clear() }
+    // A clip that still has something of a secret copy gets rid of it before an equal copy looks for it.
+    if !joins.ids.isEmpty { finishWithdrawals() }
 
     // 2. Own write: marker on the type list, or the recorded changeCount. Nothing is read.
     switch ownWrite(snapshot: snapshot, types: types) {
@@ -330,10 +343,15 @@ public final class ClipStore: @unchecked Sendable {
     }
     // App check: source markers (app bundle IDs, not content) win over the frontmost app. One
     // denied source anywhere rejects the whole batch; the first usable one names the item.
+    // An app can name a text, or itself, and give it a moment later. The rules need both.
+    var missing: Set<NamedFormat> = []
     var sourceApp: String?
-    for item in snapshot.items where item.types.contains(PasteboardTypes.source) {
+    for (index, item) in snapshot.items.enumerated() where item.types.contains(PasteboardTypes.source) {
       guard let bytes = item.data(forType: PasteboardTypes.source),
-            let app = String(data: bytes, encoding: .utf8), !app.isEmpty else { continue }
+            let app = String(data: bytes, encoding: .utf8), !app.isEmpty else {
+        missing.insert(NamedFormat(item: index, type: PasteboardTypes.source))
+        continue
+      }
       guard current.permitsCapture(from: app) else { return .skipped(.ignoredApp) }
       if sourceApp == nil { sourceApp = app }
     }
@@ -369,7 +387,10 @@ public final class ClipStore: @unchecked Sendable {
           guard type == chosenImage, !readImage else { continue }
           readImage = true
         }
-        guard let data = item.data(forType: type), !data.isEmpty else { continue }
+        guard let data = item.data(forType: type), !data.isEmpty else {
+          if type == PasteboardTypes.plainText { missing.insert(NamedFormat(item: index, type: type)) }
+          continue
+        }
         let typeCap = kind == .unknown ? RepresentationKind.unknownTypeCap : RepresentationKind.allowListedCap
         if data.count > typeCap {
           dropped.append(DroppedRepresentation(type: type, byteCount: data.count, reason: .overTypeCap))
@@ -388,8 +409,9 @@ public final class ClipStore: @unchecked Sendable {
     }
     // Source, text, files, the chosen image and unknown data have all been read.
     // A changed pasteboard must not publish a blob or enter the dedup lookup.
-    lock.withLock { _lastDropped = dropped }
+    lock.withLock { (_lastDropped, _lastMissing) = (dropped, missing) }
     guard snapshot.currentChangeCount == snapshot.changeCount else { return .skipped(.changedDuringCapture) }
+    if !known.isEmpty, missing == known { return nil }
 
     var image: ImageProcessor.Image?
     if let chosenImage, let index = representations.firstIndex(where: { $0.type == chosenImage }) {
@@ -475,7 +497,12 @@ public final class ClipStore: @unchecked Sendable {
         }
         lookupSQL += " LIMIT 1"
         let equal = hash == nil ? nil : try Row.fetchOne(db, sql: lookupSQL, arguments: lookupArgs)
-        var target: String? = equal?["id"], newCopies = 1, joined: [String] = [], wasDeleted = false
+        var target: String? = equal?["id"], newCopies = 1, joined: [String] = [], wasDeleted = false, gaveBack: JoinedCopy?
+        // Before a half joins it, which changes its dates. A drop, or a clip that takes the rest of its own copy, isn't taken back.
+        var join: JoinedCopy?
+        if isPolled, let equal, let target, target != completing?.rawValue {
+          join = Self.joinedCopy(db, target, at: now, before: equal, misdated: misdated, blobs: blobs)
+        }
         if let half = completing?.rawValue {
           let copies = try Int.fetchOne(db, sql: "SELECT numberOfCopies FROM item WHERE id = ?", arguments: [half])
           wasDeleted = copies == nil
@@ -488,12 +515,12 @@ public final class ClipStore: @unchecked Sendable {
             target = half
           } else if isGone {
             // Deleted since, but it was there before this copy: Undo brings it back without the half.
-            if copies != nil { try takeBack(db, half, at: now) }
+            if copies != nil { gaveBack = try takeBack(db, half, at: now) }
           } else if half == target {
             newCopies = 0
           } else if let copies, copies > 1 {
             // The half equals an older clip, which isn't this copy.
-            try takeBack(db, half, at: now)
+            gaveBack = try takeBack(db, half, at: now)
           } else {
             // A clip with one copy is the half itself, and that copy is this one.
             newCopies = 0
@@ -504,10 +531,9 @@ public final class ClipStore: @unchecked Sendable {
           if skipExistingHash {
             return (nil, [], false)
           }
-          if newCopies == 1, let equal {
-            let merge = (clip: existing, at: now, previousTime: equal["lastCopiedAt"] as Double, previousApp: equal["sourceApp"] as String?)
-            lock.withLock { lastMerge = merge }
-          }
+          if let join, join.clip == existing {
+            db.afterNextTransaction { [gaveBack] _ in self.joins.pass(gaveBack, to: join) }
+          } else if let gaveBack { db.afterNextTransaction { _ in self.joins.pass(gaveBack, to: nil) } }
           // The newest set replaces the stored one, keeping firstCopiedAt and the pin.
           let old = try Self.blobHashes(db, itemID: existing) + joined
           let discarded = try Self.discardsUnhashedRepresentation(db, itemID: existing, replacingWith: prepared)
@@ -520,7 +546,7 @@ public final class ClipStore: @unchecked Sendable {
           try insertRepresentations(db, itemID: existing, prepared)
           try SearchIndex.write(db, itemID: existing, text: searchText)
           // Inside the write, so that no pass over the limits comes between.
-          noteArrival(ItemID(existing), at: now, after: newest)
+          try noteArrival(db, ItemID(existing), at: now, after: newest, gaveBack: gaveBack)
           if let completing, completing.rawValue != existing {
             // With the commit, so that a delete that waits for this write knows it. An older clip that was deleted
             // between the two looks didn't join: it was one of its own.
@@ -543,7 +569,8 @@ public final class ClipStore: @unchecked Sendable {
           """, arguments: [id.rawValue, panel.rawValue, title, now, now, sourceApp, hash])
         try insertRepresentations(db, itemID: id.rawValue, prepared)
         try SearchIndex.write(db, itemID: id.rawValue, text: searchText)
-        noteArrival(id, at: now, after: newest)
+        try noteArrival(db, id, at: now, after: newest, gaveBack: gaveBack)
+        if let gaveBack { db.afterNextTransaction { _ in self.joins.pass(gaveBack, to: nil) } }
         return (.stored(id), [], false)
       }
     } catch {
@@ -585,6 +612,9 @@ public final class ClipStore: @unchecked Sendable {
     return isClip && isPendingDelete(clip) ? own : clip
   }
 
+  /// The copy whose half joined `clip` is taken back from it, so the half's ID means itself again.
+  func forgetHalf(of clip: ItemID) { lock.withLock { if lastJoin?.clip == clip { lastJoin = nil } } }
+
   /// As `current`, but for the clip and its places, not for what is pasted: a half that is a clip of its own is
   /// always itself, so it can be deleted, or put on a shelf, while the whole copy stays. Asks no database.
   public func ownClip(_ id: ItemID) -> ItemID {
@@ -604,11 +634,14 @@ public final class ClipStore: @unchecked Sendable {
   /// `clip` got a copy that turned out to be the first half of another one. It gives that copy back,
   /// and its time and app too, unless it was copied again since. Not what the merge replaced: formats
   /// private to an app (up to 4 MB) are lost to it, as when a clip is copied again without them.
-  private func takeBack(_ db: GRDB.Database, _ clip: String, at time: Double) throws {
+  /// A copy that turned out to be secret leaves nothing behind: see `withdraw`.
+  /// Returns what the copy did, if the clip has its time back.
+  private func takeBack(_ db: GRDB.Database, _ clip: String, at time: Double) throws -> JoinedCopy? {
     try db.execute(sql: "UPDATE item SET numberOfCopies = numberOfCopies - 1 WHERE id = ?", arguments: [clip])
-    guard let merge = lock.withLock({ lastMerge }), merge.clip == clip, merge.at == time else { return }
+    guard let copy = joins.newest, copy.clip == clip, copy.at == time else { return nil }
     try db.execute(sql: "UPDATE item SET lastCopiedAt = ?, sourceApp = ? WHERE id = ? AND lastCopiedAt = ?",
-                   arguments: [merge.previousTime, merge.previousApp, clip, time])
+                   arguments: [copy.time, copy.app, clip, time])
+    return db.changesCount > 0 ? copy : nil
   }
 
   private struct PreparedRepresentation {
@@ -657,7 +690,7 @@ public final class ClipStore: @unchecked Sendable {
     }
   }
 
-  private static func blobHashes(_ db: GRDB.Database, itemID: String) throws -> [String] {
+  static func blobHashes(_ db: GRDB.Database, itemID: String) throws -> [String] {
     try String.fetchAll(db, sql: "SELECT DISTINCT blobHash FROM representation WHERE itemId = ? AND blobHash IS NOT NULL",
                         arguments: [itemID])
   }
@@ -670,7 +703,7 @@ public final class ClipStore: @unchecked Sendable {
 
   /// Unlink after commit, rechecking references under the writer lock in case a newer
   /// capture reused the hash. A failed unlink leaves an orphan, never a dangling reference.
-  private func removeUnreferenced(_ hashes: [String]) {
+  func removeUnreferenced(_ hashes: [String]) {
     guard !hashes.isEmpty else { return }
     var removedAny = false
     try? db.write { db in
@@ -742,9 +775,12 @@ public final class ClipStore: @unchecked Sendable {
     try db.write { db in
       let newest = try Self.newestDate(db), time = date.timeIntervalSince1970
       try db.execute(sql: "UPDATE item SET lastCopiedAt = ? WHERE id = ?", arguments: [time, id.rawValue])
-      noteArrival(id, at: time, after: newest)
+      try noteArrival(db, id, at: time, after: newest)
     }
   }
+
+  /// The texts, and the names of its app, that the copy of the most recent `ingest` named and didn't have.
+  public var lastMissing: Set<NamedFormat> { lock.withLock { _lastMissing } }
 
   /// Representations dropped by the most recent `ingest` (type and size only).
   public func lastDroppedRepresentations() throws -> [DroppedRepresentation] {
@@ -1608,6 +1644,14 @@ public final class ClipStore: @unchecked Sendable {
   /// `triesOnCopy`: so does the next new copy that is saved, so that a crash later doesn't lose them.
   public func keepStaged(token: Int, triesOnCopy: Bool = false, onBack: @escaping @Sendable ([ItemID: ItemID]) -> Void) {
     lock.withLock { if pendingDeleteTokens[token] != nil { wantedTokens[token] = (triesOnCopy, onBack) } }
+  }
+
+  /// Whether a delete waits for the few seconds in which it can be undone, or runs right now. Not one that
+  /// can last: a failed Undo, a delete the store refused, or a secret that is still to go.
+  var isUndoOnOffer: Bool {
+    guard hasPendingDeletes else { return false }
+    let lasting = Set(removals.all.values.map(\.token) + removals.allRefused.map(\.token))
+    return lock.withLock { pendingDeleteTokens.keys.contains { wantedTokens[$0] == nil && !lasting.contains($0) } }
   }
 
   /// What a write brought back. `tokens` go to `endStaged` once it is committed.
@@ -2689,17 +2733,53 @@ public final class ClipStore: @unchecked Sendable {
   }
 
   /// Remembers a copy that is dated before the clip that was the newest: the clock is behind, or was ahead.
-  private func noteArrival(_ id: ItemID, at time: Double, after newest: Double?) {
-    lock.withLock {
-      misdated.removeAll { $0.id == id.rawValue }
-      guard let newest else { return misdated.removeAll() }
+  /// `gaveBack`: the clip that this copy was first taken for stands where it stood before.
+  private func noteArrival(_ db: GRDB.Database, _ id: ItemID, at time: Double, after newest: Double?, gaveBack: JoinedCopy? = nil) throws {
+    let was = lock.withLock { misdated }
+    var now = (gaveBack?.givingBack(was) ?? was).filter { $0.id != id.rawValue }
+    if let newest {
       // The clip they came after may be gone. No place is later than the newest clip that is still here,
       // or a copy made from now on would go before them.
-      for index in misdated.indices { misdated[index].place = min(misdated[index].place, newest) }
-      guard time < newest else { return }
-      misdated.append((id.rawValue, newest))
-      if misdated.count > 1_000 { misdated.removeFirst() }
+      for index in now.indices { now[index].place = min(now[index].place, newest) }
+      if time < newest { now.append((id.rawValue, newest)) }
+      if now.count > 1_000 { now.removeFirst() }
+    } else { now = [] }
+    try keepMisdated(db, was, now, arrived: id.rawValue)
+  }
+
+  /// Writes what changed from `was` to `now`. With the clock right there is no table and nothing to write.
+  /// The list in memory changes with the commit, before any other write, so a write that is rolled back
+  /// changes neither.
+  internal func keepMisdated(
+    _ db: GRDB.Database, _ was: [(id: String, place: Double)], _ now: [(id: String, place: Double)], arrived: String? = nil
+  ) throws {
+    guard !was.isEmpty || !now.isEmpty else { return }
+    db.afterNextTransaction { _ in self.lock.withLock { self.misdated = now } }
+    guard !now.isEmpty else { return try db.execute(sql: "DROP TABLE IF EXISTS misdated") }
+    try db.execute(sql: "CREATE TABLE IF NOT EXISTS misdated (itemID TEXT NOT NULL PRIMARY KEY, place DOUBLE NOT NULL)")
+    let left = Set(now.map(\.id)), stay = was.filter { left.contains($0.id) && $0.id != arrived }
+    var places = Dictionary(uniqueKeysWithValues: was.map { ($0.id, $0.place) })
+    if now.prefix(stay.count).map(\.id) != stay.map(\.id) {
+      // A clip is back between two others, and the table keeps the order of its rows: all of them again.
+      try db.execute(sql: "DELETE FROM misdated")
+      places = [:]
     }
+    for clip in was where !left.contains(clip.id) {
+      try db.execute(sql: "DELETE FROM misdated WHERE itemID = ?", arguments: [clip.id])
+    }
+    for clip in now {
+      if clip.id == arrived || places[clip.id] == nil {
+        // A new row goes to the end, also for a clip that came again.
+        try db.execute(sql: "INSERT OR REPLACE INTO misdated (itemID, place) VALUES (?, ?)", arguments: [clip.id, clip.place])
+      } else if places[clip.id] != clip.place {
+        try db.execute(sql: "UPDATE misdated SET place = ? WHERE itemID = ?", arguments: [clip.place, clip.id])
+      }
+    }
+  }
+
+  private static func keptMisdated(_ db: GRDB.Database) throws -> [(id: String, place: Double)] {
+    guard try db.tableExists("misdated") else { return [] }
+    return try Row.fetchAll(db, sql: "SELECT itemID, place FROM misdated ORDER BY rowid").map { ($0[0], $0[1]) }
   }
 
   /// Forgets the misdated clips that are gone or pinned, and those that are in order by their date again
@@ -2727,8 +2807,7 @@ public final class ClipStore: @unchecked Sendable {
         inOrder = max(inOrder ?? date, date)
       }
     }
-    let left = Set(kept.map(\.id)), seen = Set(noted.map(\.id))
-    lock.withLock { misdated.removeAll { seen.contains($0.id) && !left.contains($0.id) } }
+    if kept.count < noted.count { try keepMisdated(db, noted, kept) }
     return kept
   }
 

@@ -141,7 +141,7 @@ enum Paster {
     ClipboardDoor.look(pasteboard) { pass in
       guard request == latestRequest else { return then(.refused(Outcome(result: .failed))) }
       guard let pass else { return then(.refused(Outcome(result: .failed, notice: .notSavedYet))) }
-      let plan: WritePlan
+      let plan: WritePlan, withdrawals = store.withdrawals
       do {
         plan = try store.writePlan(for: id, mode: mode, remember: false)
       } catch {
@@ -152,15 +152,27 @@ enum Paster {
       guard !links.isEmpty else { return then(.ready(plan, pass, nil)) }
       files.check(links) { statuses in
         // A newer paste, or something copied meanwhile, wins over this one. So does a delete.
-        guard request == latestRequest, pasteboard.changeCount == pass.changeCount,
-              (try? store.summary(store.current(plan.itemID))) != nil else {
+        guard request == latestRequest, pasteboard.changeCount == pass.changeCount else {
           return then(.refused(Outcome(result: .failed)))
         }
-        let filtered = FileLinkFilter(plan, statuses: statuses, mode: mode, pastes: pastes)
-        guard let plan = filtered.plan else {
-          return then(.refused(Outcome(result: filtered.notice == nil ? .failed : .filesMissing, notice: filtered.notice)))
+        // The copy on the clipboard can have been marked as secret meanwhile, or got a text that a rule matches,
+        // and after the write nobody sees that.
+        ClipboardDoor.look(pasteboard, asksAgain: true) { again in
+          guard request == latestRequest, pasteboard.changeCount == pass.changeCount,
+                (try? store.summary(store.current(plan.itemID))) != nil else {
+            return then(.refused(Outcome(result: .failed)))
+          }
+          guard let again else { return then(.refused(Outcome(result: .failed, notice: .notSavedYet))) }
+          // The plan can hold what a clip has just given back.
+          guard store.withdrawals == withdrawals else {
+            return prepare(id, mode: mode, pastes: pastes, store: store, pasteboard: pasteboard, files: files, then: then)
+          }
+          let filtered = FileLinkFilter(plan, statuses: statuses, mode: mode, pastes: pastes)
+          guard let plan = filtered.plan else {
+            return then(.refused(Outcome(result: filtered.notice == nil ? .failed : .filesMissing, notice: filtered.notice)))
+          }
+          then(.ready(plan, again, filtered.notice))
         }
-        then(.ready(plan, pass, filtered.notice))
       }
     }
   }

@@ -46,7 +46,9 @@ enum ClipboardDoor {
 
   /// Looks, and waits if a copy is being saved. Answers before it returns when nothing is.
   /// `nil`: the copy couldn't be saved, or not in time, so it has to stay on the clipboard.
-  static func look(_ board: NSPasteboard, then: @escaping @MainActor (Pass?) -> Void) {
+  /// `asksAgain`: some time has passed since the first look for the same write, so what the copy lacked can be there.
+  static func look(_ board: NSPasteboard, asksAgain: Bool = false, then: @escaping @MainActor (Pass?) -> Void) {
+    if asksAgain { watches[board.name]?.capture?.askAgain() }
     if let pass = pass(board) { return then(pass) }
     guard let capture = watches[board.name]?.capture else { return then(nil) }
     let failures = capture.failures, end = ContinuousClock.now + .seconds(waitLimit)

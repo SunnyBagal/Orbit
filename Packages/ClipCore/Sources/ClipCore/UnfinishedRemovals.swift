@@ -46,7 +46,7 @@ extension ClipStore {
   /// folder only, so it works while the database is locked.
   static let removalNote = ".remove-"
 
-  public var hasUnfinishedRemovals: Bool { !removals.isEmpty }
+  public var hasUnfinishedRemovals: Bool { !removals.isEmpty || !joins.ids.isEmpty }
 
   /// Deletes a clip that turned out to be secret. It is hidden everywhere at once. If the store refuses
   /// the delete, it stays hidden until `finishRemovals`, or the next launch, gets through.
@@ -56,13 +56,25 @@ extension ClipStore {
     finishRemovals()
   }
 
+  /// The newest copy was marked as secret, and that is about to be judged. If Orbit ends before it is, the next
+  /// launch does it. Only for a clip that came with this copy: deleting it twice does no harm, but an older clip
+  /// that gave a copy back twice would lose one of its own. An empty file, so it can be made on the main thread.
+  public func noteMark(on id: ItemID) { _ = noteRemoval(of: id) }
+
+  /// The mark was judged. The note stays if the store refused the delete.
+  public func endMark(on id: ItemID) {
+    if removals.all[id] == nil { try? FileManager.default.removeItem(at: noteURL(id)) }
+  }
+
   /// The store refused this staged delete, and its time for Undo is over. Its clips stay hidden, and
   /// `finishRemovals`, or the next launch, deletes them. `onDone` is called on the deleting thread, also
   /// when a try is cut short after some of them went: see `GoneClips`.
   public func finishLater(token: Int, onDone: @escaping @Sendable () -> Void) { removals.setRefused(token, onDone) }
 
-  /// Tries again to delete what `removeSecret` couldn't, and then what `finishLater` left. Never on the main thread.
+  /// Tries again what `withdraw` couldn't, to delete what `removeSecret` couldn't, and then what `finishLater`
+  /// left. Never on the main thread.
   public func finishRemovals() {
+    finishWithdrawals()
     for (id, var removal) in removals.all {
       do {
         try finish(&removal, of: id)

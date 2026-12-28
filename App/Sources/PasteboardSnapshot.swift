@@ -69,6 +69,21 @@ final class LivePasteboardSnapshot: PasteboardSnapshot, TimedPasteboardSnapshot,
   }
 }
 
+/// A copy that a look saw marked as secret. The types are all that is needed to take it back, so it doesn't
+/// matter if another copy is on the pasteboard by the time the capture queue gets there.
+final class MarkedCopy: PasteboardSnapshot, PasteboardItemSnapshot, Sendable {
+  let changeCount: Int
+  let types: [String]
+  var items: [any PasteboardItemSnapshot] { [self] }
+
+  init(changeCount: Int, types: Set<String>) {
+    self.changeCount = changeCount
+    self.types = Array(types)
+  }
+
+  func data(forType type: String) -> Data? { nil }
+}
+
 /// Bounds the sealed snapshots waiting on the capture queue: how many and how many bytes.
 /// Past either limit a poll falls back to a live read at capture time, as before sealing.
 final class SealedSnapshotBudget: @unchecked Sendable {
