@@ -93,9 +93,12 @@ final class PinsQueuePage: NSView, NSTableViewDataSource, NSTableViewDelegate {
   private let queueLine = StudyGhostBox()
   private lazy var copyNext = StudyButton("Copy Next", palette: palette) { [weak self] in self?.deliver(self?.hub.copyNext) }
   private lazy var pasteNext = StudyButton("Paste next", glyph: .right, look: .primary, palette: palette) { [weak self] in self?.deliver(self?.hub.pasteNext) }
-  /// Not while the queue has changed and the page still shows the earlier clip as the next one.
+  /// Not while the page still shows an earlier clip as the next one. A delete can have ended the read of the new one.
   private func deliver(_ next: (() -> Void)?) {
-    if let model, model.isLoadingPage, model.queueHead?.id.rawValue != hub.data.queue.first { return NSSound.beep() }
+    if let model, model.queueFirst != hub.data.queue.first {
+      if !model.isLoadingPage { model.loadFirstPage(keepingLoadedCount: true) }
+      return NSSound.beep()
+    }
     next?()
   }
 
