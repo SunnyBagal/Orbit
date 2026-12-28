@@ -497,7 +497,7 @@ public final class ClipStore: @unchecked Sendable {
         }
         lookupSQL += " LIMIT 1"
         let equal = hash == nil ? nil : try Row.fetchOne(db, sql: lookupSQL, arguments: lookupArgs)
-        var target: String? = equal?["id"], newCopies = 1, joined: [String] = [], gaveBack: JoinedCopy?
+        var target: String? = equal?["id"], newCopies = 1, joined: [String] = [], wasDeleted = false, gaveBack: JoinedCopy?
         // Before a half joins it, which changes its dates. A drop, or a clip that takes the rest of its own copy, isn't taken back.
         var join: JoinedCopy?
         if isPolled, let equal, let target, target != completing?.rawValue {
@@ -505,6 +505,7 @@ public final class ClipStore: @unchecked Sendable {
         }
         if let half = completing?.rawValue {
           let copies = try Int.fetchOne(db, sql: "SELECT numberOfCopies FROM item WHERE id = ?", arguments: [half])
+          wasDeleted = copies == nil
           let isStaged = writePending.contains(half), isGone = copies == nil || isStaged
           fillsStaged = isStaged && !halfWasOlder && copies == 1
           guard !isGone || halfWasOlder || fillsStaged else { return (nil, [], false) }
@@ -547,8 +548,9 @@ public final class ClipStore: @unchecked Sendable {
           // Inside the write, so that no pass over the limits comes between.
           try noteArrival(db, ItemID(existing), at: now, after: newest, gaveBack: gaveBack)
           if let completing, completing.rawValue != existing {
-            // With the commit, so that a delete that waits for this write knows it.
-            let isClip = try Self.itemExists(db, completing)
+            // With the commit, so that a delete that waits for this write knows it. An older clip that was deleted
+            // between the two looks didn't join: it was one of its own.
+            let isClip = try wasDeleted || Self.itemExists(db, completing)
             db.afterNextTransaction { _ in self.lock.withLock { self.lastJoin = (completing, ItemID(existing), isClip) } }
           } else if completing == nil {
             // Copied again by itself, so its ID means this clip and no longer the one its copy joined.
@@ -612,6 +614,15 @@ public final class ClipStore: @unchecked Sendable {
 
   /// The copy whose half joined `clip` is taken back from it, so the half's ID means itself again.
   func forgetHalf(of clip: ItemID) { lock.withLock { if lastJoin?.clip == clip { lastJoin = nil } } }
+
+  /// As `current`, but for the clip and its places, not for what is pasted: a half that is a clip of its own is
+  /// always itself, so it can be deleted, or put on a shelf, while the whole copy stays. Asks no database.
+  public func ownClip(_ id: ItemID) -> ItemID {
+    lock.withLock {
+      guard let join = lastJoin, join.half == id, !join.isClip else { return joinedLocked(id) }
+      return joinedLocked(join.clip)
+    }
+  }
 
   /// The clip that `id` joined when that one came back. Call with `lock` held.
   private func joinedLocked(_ id: ItemID) -> ItemID {
@@ -1531,8 +1542,9 @@ public final class ClipStore: @unchecked Sendable {
   /// stands for that one, and a clip with the same content whose Undo failed goes along.
   private func asForPerson(_ db: GRDB.Database, _ ids: [String]) throws -> [String] {
     var ids = ids
-    // A half that is still stored was an older clip, which only equalled the first half of a copy.
-    if let join = lock.withLock({ lastJoin }), let place = ids.firstIndex(of: join.half.rawValue), try !Self.itemExists(db, join.half) {
+    // Not one that was an older clip and only equalled the first half of a copy: a second delete of it, once it
+    // is gone, must not take the whole copy.
+    if let join = lock.withLock({ lastJoin }), !join.isClip, let place = ids.firstIndex(of: join.half.rawValue), try !Self.itemExists(db, join.half) {
       ids[place] = join.clip.rawValue
     }
     let (now, wanted): (Set<String>, Set<String>) = lock.withLock {
@@ -2892,6 +2904,8 @@ public final class ClipStore: @unchecked Sendable {
   /// `remember: false` reads a plan ahead of time: the pasteboard still holds an earlier item, so
   /// capture must not take the marker there for this one. `recordOwnWrite` names it once written.
   public func writePlan(for id: ItemID, mode: WriteMode, remember: Bool = true) throws -> WritePlan {
+    // Before `current`: a clip that waits for its delete isn't given out as the whole copy it equalled half of.
+    if isPendingDelete(id) { throw ClipCoreError.unknownItem(id) }
     let id = current(id)
     if isPendingDelete(id) { throw ClipCoreError.unknownItem(id) }
     let (sourceApp, reps): (String?, [StoredRepresentation]) = try db.read { db in
