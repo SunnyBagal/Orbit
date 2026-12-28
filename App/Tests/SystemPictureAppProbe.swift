@@ -1,6 +1,7 @@
 import AppKit
 import ClipCore
 import ClipCoreTestSupport
+import Darwin
 import os
 
 /// Draws the System page in the real notch shape with made-up figures: calm and busy, with a light
@@ -9,6 +10,32 @@ import os
 @main @MainActor
 enum SystemPictureAppProbe {
   struct Failure: Error { let reason: String }
+
+  // Trial only. The host exits with the probe. Neither the timer nor the stack capture
+  // can depend on a free Swift worker or on the main queue making progress.
+  nonisolated static func watchMainThread() {
+    precondition(pthread_main_np() != 0)
+    let main = UInt(bitPattern: pthread_self())
+    signal(SIGUSR2) { _ in
+      withUnsafeTemporaryAllocation(of: UnsafeMutableRawPointer?.self, capacity: 128) { frames in
+        let count = backtrace(frames.baseAddress!, Int32(frames.count))
+        backtrace_symbols_fd(frames.baseAddress!, count, STDERR_FILENO)
+      }
+    }
+    Thread.detachNewThread {
+      Thread.sleep(forTimeInterval: 60)
+      for second in [60, 62] {
+        if second == 62 { Thread.sleep(forTimeInterval: 2) }
+        var info = proc_taskinfo()
+        let size = Int32(MemoryLayout<proc_taskinfo>.stride)
+        let threads = proc_pidinfo(getpid(), PROC_PIDTASKINFO, 0, &info, size) == size ? String(info.pti_threadnum) : "unknown"
+        let header = "T574 +\(second)s threads=\(threads) main thread stack\n"
+        header.withCString { _ = write(STDERR_FILENO, $0, strlen($0)) }
+        let error = pthread_kill(pthread_t(bitPattern: main)!, SIGUSR2)
+        if error != 0 { print("T574 main thread signal failed: \(error)") }
+      }
+    }
+  }
 
   static func check(_ ok: Bool, _ name: String, _ detail: String = "") throws {
     print("\(ok ? "ok  " : "BAD ") \(name)\(detail.isEmpty ? "" : " | " + detail)")
@@ -105,40 +132,69 @@ enum SystemPictureAppProbe {
       copy.draw(in: frame.offsetBy(dx: -area.minX, dy: -area.minY))
       context.cgContext.restoreGState()
     }
+    print("T574 before drawing page")
     try draw(page, in: geometry.panelsRect, clip: NotchOutline.open(geometry).offsetBy(dx: -area.minX, dy: -area.minY).path)
+    print("T574 after drawing page")
     let bar = railFrame.offsetBy(dx: -area.minX, dy: -area.minY)
+    print("T574 before drawing rail")
     try draw(rail, in: railFrame, clip: CGPath(roundedRect: bar, cornerWidth: 20.5, cornerHeight: 20.5, transform: nil))
+    print("T574 after drawing rail")
+    print("T574 before encoding PNG")
     guard let png = rep.representation(using: .png, properties: [:]) else { throw Failure(reason: "png") }
+    print("T574 after encoding PNG")
+    print("T574 before writing PNG")
     try png.write(to: url)
+    print("T574 after writing PNG")
   }
 
   /// Waits on the main queue. `Task.sleep` needs one of Swift's own threads to wake, and the icons held back below
   /// can block all of them: there are only as many as the Mac has cores.
   static func pause(_ milliseconds: Int) async {
+    print("T574 before pause \(milliseconds) ms")
     await withCheckedContinuation { woken in
-      DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(milliseconds)) { woken.resume() }
+      DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(milliseconds)) {
+        print("T574 main queue fired for \(milliseconds) ms")
+        woken.resume()
+        print("T574 resume returned for \(milliseconds) ms")
+      }
     }
+    print("T574 after pause \(milliseconds) ms")
   }
 
   /// No figure changes any more when the icons come: they must be drawn all the same.
   static func iconsThatComeLate(store: ClipStore) async throws {
+    print("T574 entered iconsThatComeLate, before installing hooks")
     let allowed = OSAllocatedUnfairLock(initialState: false), read = NotchSystemPage.readIcon
     let made = reader(busy: false)
     var drawn: [String] = []
     NotchSystemPage.makeSampler = { SystemSampler(reader: made, fastIntervalSeconds: 0.1, useMemoryPressureSource: false) }
     NotchSystemPage.readIcon = { path in
+      print("T574 before holding icon, main=\(Thread.isMainThread)")
       while !allowed.withLock({ $0 }) { usleep(10_000) }
+      print("T574 after holding icon")
       return read(path)
     }
-    NotchSystemPage.sectionDrawn = { drawn.append($0) }
+    NotchSystemPage.sectionDrawn = { section in
+      if section == "RAM" { print("T574 RAM drawn") }
+      drawn.append(section)
+    }
     defer { NotchSystemPage.readIcon = read; NotchSystemPage.sectionDrawn = nil }
+    print("T574 after installing hooks")
+    print("T574 before creating notch")
     let notch = WorkspaceNotch()
     defer { allowed.withLock { $0 = true }; notch.hide() }
+    print("T574 after creating notch")
+    print("T574 before showDestination")
     _ = notch.showDestination(.system, in: NotchGeometry(screenFrame: NSRect(x: -6000, y: 0, width: 1728, height: 1117),
                                                          menuBarHeight: 37, notchWidth: 185), store: store)
+    print("T574 after showDestination")
+    print("T574 before waiting for RAM")
     for _ in 0..<60 where !drawn.contains("RAM") { await pause(50) }
+    print("T574 after waiting for RAM")
     await pause(1000)
+    print("T574 before first check")
     try check(drawn.contains("RAM"), "RAM is drawn before its icons come")
+    print("T574 after first check")
     drawn = []
     await pause(500)
     try check(!drawn.contains("RAM"), "RAM is not drawn again while nothing changes")
@@ -153,6 +209,7 @@ enum SystemPictureAppProbe {
     setvbuf(stdout, nil, _IOLBF, 0) // or the alarm takes along what was printed
     alarm(90)
     defer { alarm(0) }
+    watchMainThread()
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
     LibraryWindow.benchOffscreen = true
@@ -208,10 +265,16 @@ enum SystemPictureAppProbe {
       if let scroll = descendants(page).first(where: { $0 is NSScrollView }) as? NSScrollView {
         try check((scroll.documentView?.frame.height ?? 0) >= wanted, "\(item.name): the rest can be scrolled to")
       }
+      print("T574 before picture \(item.name)")
       try picture(notch, geometry, light: item.light, to: FileManager.default.temporaryDirectory.appendingPathComponent(item.name + ".png"))
+      print("T574 after picture \(item.name)")
+      print("T574 before hide \(item.name)")
       notch.hide()
+      print("T574 after hide \(item.name)")
     }
+    print("T574 before iconsThatComeLate")
     try await iconsThatComeLate(store: store)
+    print("T574 after iconsThatComeLate")
     print("PICTURES " + FileManager.default.temporaryDirectory.path)
     print("PASS SystemPictureAppProbe")
   }
