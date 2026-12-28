@@ -112,6 +112,14 @@ enum SystemPictureAppProbe {
     try png.write(to: url)
   }
 
+  /// Waits on the main queue. `Task.sleep` needs one of Swift's own threads to wake, and the icons held back below
+  /// can block all of them: there are only as many as the Mac has cores.
+  static func pause(_ milliseconds: Int) async {
+    await withCheckedContinuation { woken in
+      DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(milliseconds)) { woken.resume() }
+    }
+  }
+
   /// No figure changes any more when the icons come: they must be drawn all the same.
   static func iconsThatComeLate(store: ClipStore) async throws {
     let allowed = OSAllocatedUnfairLock(initialState: false), read = NotchSystemPage.readIcon
@@ -128,14 +136,14 @@ enum SystemPictureAppProbe {
     defer { allowed.withLock { $0 = true }; notch.hide() }
     _ = notch.showDestination(.system, in: NotchGeometry(screenFrame: NSRect(x: -6000, y: 0, width: 1728, height: 1117),
                                                          menuBarHeight: 37, notchWidth: 185), store: store)
-    for _ in 0..<60 where !drawn.contains("RAM") { try await Task.sleep(for: .milliseconds(50)) }
-    try await Task.sleep(for: .seconds(1))
+    for _ in 0..<60 where !drawn.contains("RAM") { await pause(50) }
+    await pause(1000)
     try check(drawn.contains("RAM"), "RAM is drawn before its icons come")
     drawn = []
-    try await Task.sleep(for: .milliseconds(500))
+    await pause(500)
     try check(!drawn.contains("RAM"), "RAM is not drawn again while nothing changes")
     allowed.withLock { $0 = true }
-    for _ in 0..<60 where !drawn.contains("RAM") { try await Task.sleep(for: .milliseconds(50)) }
+    for _ in 0..<60 where !drawn.contains("RAM") { await pause(50) }
     try check(drawn.contains("RAM"), "RAM is drawn again when its icons come")
     try check(!drawn.contains("Disk"), "and no other section with it", drawn.joined(separator: ", "))
   }
