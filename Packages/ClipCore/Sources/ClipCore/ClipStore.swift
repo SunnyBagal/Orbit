@@ -2910,11 +2910,35 @@ public final class ClipStore: @unchecked Sendable {
     }
   }
 
+  /// Whether a plain paste of `id` has more formatted text to read than is good for the main thread: over 64 KB.
+  /// Looks at sizes and at the start of plain texts only.
+  public func readsMuchForPlainText(_ id: ItemID) throws -> Bool {
+    let id = current(id), limit = 65_536
+    let formats = try db.read { db in
+      try Row.fetchAll(db, sql: """
+        SELECT pasteboardItem, type, length(data) AS size, blobHash IS NOT NULL AS isFile,
+          CASE type WHEN ?2 THEN substr(data, 1, 96) END AS start
+        FROM representation WHERE itemId = ?1 AND type IN (?2, ?3, ?4)
+        """, arguments: [id.rawValue, PasteboardTypes.plainText, PasteboardTypes.rtf, PasteboardTypes.html])
+    }
+    let isPlain = { (format: Row) in format["type"] == PasteboardTypes.plainText }
+    // A long text is in a file and counts as one with letters.
+    let readable = Set(formats.filter { isPlain($0) && ($0["isFile"] || !TextExtraction.isBlank($0["start"] ?? Data())) }.map { $0["pasteboardItem"] as Int })
+    var size = 0
+    for format in formats where !isPlain(format) && !readable.contains(format["pasteboardItem"]) {
+      if format["isFile"] { return true }
+      size += format["size"]
+      if size > limit { return true }
+    }
+    return false
+  }
+
   /// What to put on the pasteboard for `id`. Every plan carries the item-id marker and
   /// the original source app.
   /// `remember: false` reads a plan ahead of time: the pasteboard still holds an earlier item, so
   /// capture must not take the marker there for this one. `recordOwnWrite` names it once written.
-  public func writePlan(for id: ItemID, mode: WriteMode, remember: Bool = true) throws -> WritePlan {
+  /// `goesOn` is asked before each text that a plain paste needs. After a no this throws `CancellationError`.
+  public func writePlan(for id: ItemID, mode: WriteMode, remember: Bool = true, goesOn: () -> Bool = { true }) throws -> WritePlan {
     // Before `current`: a clip that waits for its delete isn't given out as the whole copy it equalled half of.
     if isPendingDelete(id) { throw ClipCoreError.unknownItem(id) }
     let id = current(id)
@@ -2929,9 +2953,18 @@ public final class ClipStore: @unchecked Sendable {
     var selected = reps
     if mode == .plainText {
       // The clip's text and its files; one with neither is pasted as it is (F022).
-      let texts = TextExtraction.texts(of: reps.map { ($0.pasteboardItem, $0.type, $0.data) }) { $0 }
-        .map { StoredRepresentation(pasteboardItem: $0.item, type: PasteboardTypes.plainText, data: $0.data) }
-      let plain = texts + reps.filter { $0.type == PasteboardTypes.fileURL }
+      let formats = reps.map { (item: $0.pasteboardItem, type: $0.type, data: $0.data) }
+      func next(_ data: Data) throws -> Data {
+        guard goesOn() else { throw CancellationError() }
+        return data
+      }
+      var texts = try TextExtraction.texts(of: formats, read: next)
+      // Only a tab or spaces, in formatted text: that is what the person copied, unless there is a picture or a file.
+      if texts.isEmpty, !reps.contains(where: { $0.type == PasteboardTypes.fileURL || RepresentationKind.imageTypes.contains($0.type) }) {
+        texts = try TextExtraction.texts(of: formats, keepsBlank: true, read: next)
+      }
+      let plain = texts.map { StoredRepresentation(pasteboardItem: $0.item, type: PasteboardTypes.plainText, data: $0.data) }
+        + reps.filter { $0.type == PasteboardTypes.fileURL }
       if !plain.isEmpty { selected = plain.sorted { $0.pasteboardItem < $1.pasteboardItem } }
     }
 
