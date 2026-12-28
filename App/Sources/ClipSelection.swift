@@ -620,18 +620,20 @@ extension LibraryViewModel {
 
   func deletePicked() {
     if refusesChangedSelection() { return }
-    guard !marks.isEmpty else {
+    guard !marks.isEmpty || readForDelete != nil else {
       if let item = selectedItem { delete(item) }
       return
     }
-    // The same clips again would end the first delete, and Undo with it.
-    guard !readsForDelete else { return }
-    readsForDelete = true
-    let wanted = marks.ids
-    Task { [weak self] in
+    // The same clips again would end the first delete, and Undo with it. Others wait for their turn,
+    // so Undo is for the last ones asked for.
+    let wanted = picked.map(\.id), asked = Set(wanted), earlier = deleteRead
+    guard !wanted.isEmpty, asked != readForDelete else { return }
+    readForDelete = asked
+    deleteRead = Task { [weak self] in
+      await earlier?.value
       let found = await self?.resolve(wanted)
       guard let self else { return }
-      readsForDelete = false
+      if readForDelete == asked { (readForDelete, deleteRead) = (nil, nil) }
       if let found { delete(found) }
     }
   }
