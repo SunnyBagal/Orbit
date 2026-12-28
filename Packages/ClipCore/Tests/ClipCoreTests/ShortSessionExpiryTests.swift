@@ -92,6 +92,32 @@ struct ShortSessionExpiryTests {
     #expect(try session(at: back + 59 * 60 + 1.5 * Self.day, really: 60, minutes: [1]) == 0)
   }
 
+  /// 58 minutes, the date 18 hours ahead, quit, and the same again: each time less than a day.
+  @Test("a clock that is set ahead in two steps, each inside a session, starts anew")
+  func jumpsInsideSessions() throws {
+    let back = Self.start + 6 * Self.day
+    ticks.go(to: back, really: nil)
+    for (minutes, from) in [(58.0, back), (1.0, back + 59 * 60 + 18 * 3_600)] {
+      let store = try open()
+      #expect(try store.enforceLimits(now: from).isEmpty)
+      ticks.pass(minutes * 60)
+      #expect(try store.enforceLimits(now: from + minutes * 60).isEmpty)
+      ticks.go(to: from + (minutes + 1) * 60 + 18 * 3_600, really: 60)
+      #expect(try store.enforceLimits(now: from + (minutes + 1) * 60 + 18 * 3_600).isEmpty)
+      store.noteTime(now: from + (minutes + 1) * 60 + 18 * 3_600)
+    }
+  }
+
+  @Test("a clock that is set four minutes ahead after each of 360 short sessions doesn't add up to a day")
+  func manySmallJumps() throws {
+    var date = Self.start + 6.1 * Self.day, gone = 0
+    for n in 0..<360 {
+      gone += try session(at: date, really: n == 0 ? nil : 1, minutes: [1.0 / 6])
+      date += 10 + 240
+    }
+    #expect(gone == 0)
+  }
+
   @Test("a night between two sessions adds up")
   func overNight() throws {
     let evening = Self.start + 14 * Self.day
