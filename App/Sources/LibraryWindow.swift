@@ -878,6 +878,8 @@ final class LibraryViewModel {
   }
   private(set) var workspaceOffset: Int?
   private(set) var queueHead: ItemSummary?
+  /// The first of the queue when `queueHead` was read, also if it couldn't be read.
+  private(set) var queueFirst: String?
   var scope: LibraryScope = .all
   var query = ""
 
@@ -1693,7 +1695,7 @@ final class LibraryViewModel {
       isLoadingPage = false
       isLoadingMore = false
       nextCursor = nil
-      if offset == 0 { queueHead = head }
+      if offset == 0 { (queueHead, queueFirst) = (head, queued ? ids.first : nil) }
       workspaceOffset = index < ids.count ? index : nil
       if let key { loadedKey = key; keepsPlace = refreshes }
       if offset == 0 { items = page } else { items.append(contentsOf: page) }
