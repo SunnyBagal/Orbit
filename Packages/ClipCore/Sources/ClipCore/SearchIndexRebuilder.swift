@@ -54,7 +54,8 @@ public final class SearchIndexRebuilder: @unchecked Sendable {
   /// `drainForQuit` still works.
   public func stop() { lock.withLock { isStopped = true } }
 
-  /// Whether a rewrite is scheduled, queued or left over from launch in this session.
+  /// Whether a rewrite is scheduled, queued or left over from launch in this session. Not one that failed and
+  /// is tried again.
   public var isPending: Bool { lock.withLock { pending } }
 
   /// Call after each committed single delete; restarts the wait.
@@ -90,8 +91,9 @@ public final class SearchIndexRebuilder: @unchecked Sendable {
 
   /// For the quit drain: cancels any debounce wait or incremental continuation and finishes
   /// any pending Delete Last Hour remainder and search-index rewrite to completion on `queue`,
-  /// after work already queued there.
+  /// after work already queued there. A retry just ends: the next launch does what it leaves.
   public func drainForQuit() async {
+    stop()
     let hasPendingDelete = (try? store.hasPendingDeleteLastHour()) ?? false
     guard isPending || hasPendingDelete else { return }
     let drainGeneration = lock.withLock {
@@ -126,9 +128,8 @@ public final class SearchIndexRebuilder: @unchecked Sendable {
       isWaitingToRetry = false
       // A newer delete, or a rewrite under way, gets there by itself. If that fails too, it starts a new wait.
       guard !isStopped, !pending else { return nil }
-      // From its first piece on, so a quit waits for it. While it only waits in `queue`, perhaps behind a
-      // copy that is stuck, it is left to the next launch.
-      pending = true
+      // Ends the pieces of an earlier retry, if there are any left.
+      generation += 1
       return generation
     }
     // A Delete Last Hour that failed was reported as failed, so a timer doesn't go on with it.
@@ -143,7 +144,8 @@ public final class SearchIndexRebuilder: @unchecked Sendable {
       case .moreWork:
         let shouldContinue = lock.withLock { () -> Bool in
           guard generation == expectedGeneration else { return false }
-          pending = true
+          // A quit doesn't wait for a retry: `queue` can stand still behind a copy whose app never answers.
+          if !onlyIndex { pending = true }
           return true
         }
         if shouldContinue {
