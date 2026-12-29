@@ -216,28 +216,40 @@ private final class RefusedCopy: @unchecked Sendable {
     /// The first half of it, which is saved.
     let half: ReadCopy.Copy?
     var tries = 0
+    /// How often it couldn't be read. That says nothing about the store, and the next look reads it anew.
+    var unread = 0
     var next = ContinuousClock.now
+    /// It was tried, and is still not saved.
+    var isWaiting: Bool { tries + unread > 0 }
   }
   private let lock = NSLock()
   private var copy: Copy?
   /// The newest copy that isn't to be tried again.
   private var settled = Int.min
+  /// After that many looks a copy that can't be read counts as refused, and the user is told.
+  private static let unreadLimit = 3
 
   var newest: Copy? { lock.withLock { copy } }
   /// A copy is about to be saved. Until `end` it counts as refused.
   func begin(_ polled: PolledCapture, isInitial: Bool, half: ReadCopy.Copy?) {
     lock.withLock {
       guard polled.changeCount > settled else { return copy = nil }
-      let tries = copy?.polled.changeCount == polled.changeCount ? copy?.tries ?? 0 : 0
-      copy = Copy(polled: polled, isInitial: isInitial, half: half, tries: tries)
+      let before = copy?.polled.changeCount == polled.changeCount ? copy : nil
+      copy = Copy(polled: polled, isInitial: isInitial, half: half, tries: before?.tries ?? 0, unread: before?.unread ?? 0)
     }
   }
   /// Saved, or not to be.
   func end() { lock.withLock { copy = nil } }
-  /// How often it was refused by now, or nil if it isn't to be tried again.
-  func refused() -> Int? {
+  /// How often it was refused by now, or nil if it isn't to be tried again. 0: it couldn't be read, and the next
+  /// look tries that again at once.
+  func refused(isUnread: Bool) -> Int? {
     lock.withLock {
       guard var refused = copy else { return nil }
+      if isUnread, refused.unread < Self.unreadLimit {
+        refused.unread += 1
+        copy = refused
+        return 0
+      }
       refused.next = .now + pauseAfter(tries: refused.tries)
       refused.tries += 1
       copy = refused
@@ -370,13 +382,21 @@ final class CaptureService {
         refused.begin(polled, isInitial: isInitial, half: first)
         try beforeIngest?()
         let outcome: IngestOutcome?, settings = polled.applying(store.settings)
+        // A copy that couldn't be read is neither empty nor judged. What its types alone decide is asked as always.
+        let needsData = first != nil || SealedCapture.mayRead(types: snapshot.allTypes, settings: settings)
+        func requireRead() throws {
+          if needsData, polled.matches(snapshot), (snapshot as? any TimedPasteboardSnapshot)?.hasFailed == true { throw UnreadCopy() }
+        }
+        try requireRead()
         if isInitial || first?.isInitial == true && first?.clip == nil {
           guard polled.matches(snapshot) else { refused.end(); return nil }
           outcome = try store.ingestInitial(snapshot, context: polled.context)
+          try requireRead()
           read.set(polled, snapshot.allTypes, outcome, missing: store.lastMissing, by: settings, after: first, isInitial: true)
         } else if let first {
           outcome = try store.ingest(snapshot, polled: polled, completing: first.clip, halfWasOlder: !first.isNewClip,
                                      missing: first.types == snapshot.allTypes ? first.missing : [])
+          try requireRead()
           let missing = store.lastMissing
           if first.isNewClip, let clip = first.clip {
             if case .merged(let whole)? = outcome, whole != clip { read.join(clip, into: whole) }
@@ -402,6 +422,7 @@ final class CaptureService {
           if first.isLast { store.endLook() }
         } else {
           outcome = try store.ingest(snapshot, polled: polled)
+          try requireRead()
           read.set(polled, snapshot.allTypes, outcome, missing: store.lastMissing, by: settings)
         }
         refused.end()
@@ -510,7 +531,7 @@ final class CaptureService {
     let count = pasteboard.changeCount
     if count == lastChangeCount {
       // Orbit is about to write over it. If the store still refuses it, only the first such write waits.
-      if count != ownChangeCount, let copy = refused.newest, copy.tries > 0, heldUp != count, tryAgain(atOnce: true) {
+      if count != ownChangeCount, let copy = refused.newest, copy.isWaiting, heldUp != count, tryAgain(atOnce: true) {
         heldUp = count
       } else { lookAgain(beforeWrite: true) }
     } else if count != ownChangeCount { captureNow() }
@@ -726,7 +747,7 @@ final class CaptureService {
       MainActor.assumeIsolated {
         let failure = StorageFailure(error)
         self?.failures += 1
-        guard let self, (self.refused.refused() ?? 1) == 1 else { return }
+        guard let self, (self.refused.refused(isUnread: error is UnreadCopy) ?? 1) == 1 else { return }
         self.log.error("ingest failed: \(failure.rawValue, privacy: .public)")
         self.onSaveFailed?(failure)
       }

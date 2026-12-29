@@ -115,18 +115,24 @@ final class LivePasteboardItem: PasteboardItemSnapshot, @unchecked Sendable {
 /// A snapshot that records how long each type read took (UTI and ms, never content).
 protocol TimedPasteboardSnapshot: PasteboardSnapshot {
   func drainReadTimings() -> [PasteboardReadTiming]
+  /// It couldn't be read, which says nothing about the copy: see `UnreadCopy`.
+  var hasFailed: Bool { get }
 }
+
+/// A copy that couldn't be read. It isn't taken for an empty one, and the main thread lists it anew at the next look.
+struct UnreadCopy: Error {}
 
 final class LivePasteboardSnapshot: PasteboardSnapshot, TimedPasteboardSnapshot, @unchecked Sendable {
   let changeCount: Int
   let items: [any PasteboardItemSnapshot]
+  var hasFailed: Bool { source.hasFailed }
   private let source: PasteboardData
   /// Another copy came between its list and the reference to it.
   private let isMixed: Bool
   private let timings = PasteboardTimingBuffer()
   /// Checked by ClipCore after the lazy data reads: another count if another copy came, or if this one couldn't be
   /// read, so that it isn't saved with less than it has.
-  var currentChangeCount: Int { !isMixed && !source.hasFailed && source.isCurrent ? changeCount : changeCount + 1 }
+  var currentChangeCount: Int { !isMixed && !hasFailed && source.isCurrent ? changeCount : changeCount + 1 }
 
   /// The types and the change count, for a look that reads nothing.
   @MainActor static func look(at pasteboard: NSPasteboard) -> (types: Set<String>, changeCount: Int) {
@@ -260,6 +266,7 @@ final class SealedPasteboardSnapshot: PasteboardSnapshot, TimedPasteboardSnapsho
   deinit { budget.release(bytes: sealedBytes) }
 
   func drainReadTimings() -> [PasteboardReadTiming] { live.drainReadTimings() }
+  var hasFailed: Bool { live.hasFailed }
 
   /// Reads what capture would keep now, or returns the plain live snapshot when capture would
   /// skip this copy anyway, the queue is over its budget, or nothing needs sealing.
