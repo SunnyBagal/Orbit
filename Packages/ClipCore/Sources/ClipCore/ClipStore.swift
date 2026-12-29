@@ -2170,7 +2170,8 @@ public final class ClipStore: @unchecked Sendable {
   /// deleted terms have left the index segments. A crash or error mid-merge leaves the flag set
   /// so `SearchIndexRebuilder` or the next launch resumes cleanly.
   ///
-  /// `onlyIndex` leaves the persisted Delete Last Hour batches alone.
+  /// `onlyIndex` is for a retry: it leaves the persisted Delete Last Hour batches alone, and on a full disk it
+  /// fails. The reserve is for the first try: with a loan, `removing` also deletes clips and tells of it.
   @discardableResult
   public func stepSearchIndexRebuild(
     pages: Int = ClipStore.defaultSearchRebuildPages, onlyIndex: Bool = false
@@ -2200,13 +2201,14 @@ public final class ClipStore: @unchecked Sendable {
       lock.withLock { rebuildStartedAt = nil }
       return .idle
     }
-    let outcome: SearchRebuildStepResult = try removing { db in
+    func merge(_ db: GRDB.Database) throws -> SearchRebuildStepResult {
       guard try SearchIndex.isRebuildPending(db) else { return .idle }
       let moreWork = try SearchIndex.mergeStep(db, pages: pages)
       if moreWork { return .moreWork }
       try SearchIndex.setRebuildPending(db, false)
       return .completed
     }
+    let outcome = try onlyIndex ? db.write { try merge($0) } : removing { try merge($0) }
     switch outcome {
     case .idle:
       break
@@ -2230,7 +2232,7 @@ public final class ClipStore: @unchecked Sendable {
         rebuildStepsSinceMaintenance = 0
         rebuildStartedAt = nil
       }
-      checkpointAfterRemoval()
+      checkpointAfterRemoval(mayBorrow: !onlyIndex)
       db.writeWithoutTransaction { db in
         try? db.execute(sql: "PRAGMA shrink_memory")
       }
@@ -2257,7 +2259,7 @@ public final class ClipStore: @unchecked Sendable {
   /// The queue serializes one connection, so contention comes from a separate connection.
   /// Keep an unsuccessful checkpoint pending for the next write after the committed result, and for `LogEmptier`.
   @discardableResult
-  func checkpointAfterRemoval(required: Bool = true) -> Bool {
+  func checkpointAfterRemoval(required: Bool = true, mayBorrow: Bool = true) -> Bool {
     let pending = lock.withLock {
       if required { erasureCheckpointPending = true }
       return erasureCheckpointPending
@@ -2269,7 +2271,7 @@ public final class ClipStore: @unchecked Sendable {
       do { try db.checkpoint(.truncate) } catch {
         // A log can't even be made shorter on a full disk, and it still holds what was removed.
         // Room doesn't help while another connection reads.
-        guard (error as? DatabaseError)?.resultCode.primaryResultCode != .SQLITE_BUSY, reserve.mayBeFull else { return false }
+        guard mayBorrow, (error as? DatabaseError)?.resultCode.primaryResultCode != .SQLITE_BUSY, reserve.mayBeFull else { return false }
         let loan = reserve.borrow()
         defer { loan.end() }
         guard (try? db.checkpoint(.truncate)) != nil else { return false }
