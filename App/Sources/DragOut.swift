@@ -103,7 +103,18 @@ final class DragOut: NSObject, NSPasteboardItemDataProvider, NSFilePromiseProvid
       }
     }
     // Reading can take a moment, and the clip can go in it.
-    return mayLeave() ? data : nil
+    return mayLeave() && isStillThere() ? data : nil
+  }
+
+  /// A delete that went through while a large picture was converted is no longer seen as one that waits.
+  private func isStillThere() -> Bool {
+    switch Self.kind(of: id, in: store) {
+    case .success: return true
+    case .failure(ClipCoreError.unknownItem): return false
+    case .failure, nil:
+      DispatchQueue.main.async { [tell] in tell(.storeBusy) }
+      return false
+    }
   }
 
   private func status(of link: Data) -> FileLinkStatus {
