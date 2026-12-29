@@ -220,6 +220,8 @@ private final class RefusedCopy: @unchecked Sendable {
     var unread = 0
     /// The last try couldn't read it, so no rule has judged what is new.
     var isUnread = false
+    /// What it had when the rules passed it and only the write was refused.
+    var judged: Set<String> = []
     var next = ContinuousClock.now
     /// It was tried, and is still not saved.
     var isWaiting: Bool { tries + unread > 0 }
@@ -237,9 +239,12 @@ private final class RefusedCopy: @unchecked Sendable {
     lock.withLock {
       guard polled.changeCount > settled else { return copy = nil }
       let before = copy?.polled.changeCount == polled.changeCount ? copy : nil
-      copy = Copy(polled: polled, isInitial: isInitial, half: half, tries: before?.tries ?? 0, unread: before?.unread ?? 0)
+      copy = Copy(polled: polled, isInitial: isInitial, half: half, tries: before?.tries ?? 0, unread: before?.unread ?? 0,
+                  judged: before?.judged ?? [])
     }
   }
+  /// The store refused the copy after its rules had passed it with these types.
+  func judge(_ types: Set<String>) { lock.withLock { copy?.judged = types } }
   /// Saved, or not to be.
   func end() { lock.withLock { copy = nil } }
   /// How often it was refused by now, or nil if it isn't to be tried again. 0: it couldn't be read, and the next
@@ -405,8 +410,10 @@ final class CaptureService {
           try requireRead()
           read.set(polled, snapshot.allTypes, outcome, missing: store.lastMissing, by: settings, after: first, isInitial: true)
         } else if let first {
-          outcome = try store.ingest(snapshot, polled: polled, completing: first.clip, halfWasOlder: !first.isNewClip,
-                                     missing: first.types == snapshot.allTypes ? first.missing : [])
+          do {
+            outcome = try store.ingest(snapshot, polled: polled, completing: first.clip, halfWasOlder: !first.isNewClip,
+                                       missing: first.types == snapshot.allTypes ? first.missing : [])
+          } catch { refused.judge(snapshot.allTypes); throw error }
           try requireRead()
           let missing = store.lastMissing
           if first.isNewClip, let clip = first.clip {
@@ -535,11 +542,12 @@ final class CaptureService {
   var isSaving: Bool { gate.capturesInFlight > 0 && !unsaved.isEmpty }
   /// A copy is being read or saved, also one that isn't to be kept.
   var isJudging: Bool { gate.capturesInFlight > 0 || isUnjudged }
-  /// A saved half got something that a rule can judge, and it couldn't be read. Until it is, the half goes nowhere.
+  /// A saved half got something that a rule can judge, and it couldn't be read, or it came after the store refused the
+  /// rest. Until a rule has judged it, the half goes nowhere. What was judged and only not saved holds up nothing.
   private var isUnjudged: Bool {
-    guard let copy = refused.newest, copy.isUnread, let half = copy.half, half.clip != nil else { return false }
+    guard let copy = refused.newest, let half = copy.half, half.clip != nil else { return false }
     let (types, count) = LivePasteboardSnapshot.look(at: pasteboard)
-    return count == copy.polled.changeCount && Self.isNewToRules(types, half, copy.polled.applying(store.settings))
+    return count == copy.polled.changeCount && (copy.isUnread || !types.isSubset(of: copy.judged)) && Self.isNewToRules(types, half, copy.polled.applying(store.settings))
   }
 
   /// Takes a copy that the poll hasn't seen, and what was added since to one that it has: a mark as
