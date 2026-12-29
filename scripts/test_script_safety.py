@@ -72,6 +72,7 @@ class ScriptSafetyTests(unittest.TestCase):
             UnreadLateText StartHalfWritten AnnouncedText MarkDuringFileLook TakenBackCopy LateMarkRace TakenBackHalf LateQuestionLimit AskedPicture
             DragOut DragOutShelf DragLargePictureEnds
             ClipboardThreads
+            ClipboardKinds
             LibraryChartsRest LibraryRightPicture
             AgentRecent KeptSettings PinNames CalendarReads KeyboardLayouts LibraryCapsLock LibraryQueueUndo QuitDuringAlerts QuitWhileAsking
             SystemPage SystemPicture SystemCost
