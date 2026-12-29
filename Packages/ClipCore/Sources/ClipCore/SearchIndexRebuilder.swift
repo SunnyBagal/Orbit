@@ -10,7 +10,10 @@ import Foundation
 ///   and `drainForQuit()` runs it in the quit drain.
 /// - Delete Last Hour and the clears rewrite at once and clear the flag, so a batch that comes
 ///   due afterwards finds nothing to do. Capture and retention never set the flag.
-/// - A failed rewrite keeps the flag for the next launch and reports only the error's type.
+/// - A failed rewrite keeps the flag and reports only the error's type. It is tried again after 5 seconds,
+///   and each further failure doubles the wait up to 10 minutes, like `LogEmptier`. All failures share one
+///   wait, also those of the clears, which rewrite by themselves. Nothing is held during a wait.
+///   The next launch goes on with what a quit left.
 public final class SearchIndexRebuilder: @unchecked Sendable {
   /// Runs `work` once after `delay` seconds. Tests pass a manual scheduler.
   public typealias Schedule = @Sendable (_ delay: TimeInterval, _ work: @escaping @Sendable () -> Void) -> Void
@@ -24,6 +27,9 @@ public final class SearchIndexRebuilder: @unchecked Sendable {
   private let lock = NSLock()
   private var generation = 0
   private var pending = false
+  private var retryWait = LogEmptier.shortestWait
+  private var isWaitingToRetry = false
+  private var isStopped = false
 
   public init(
     store: ClipStore,
@@ -41,7 +47,11 @@ public final class SearchIndexRebuilder: @unchecked Sendable {
       DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + delay, execute: work)
     }
     self.onError = onError
+    store.setRewriteFailedHandler { [weak self] in self?.rewriteFailed() }
   }
+
+  /// For quit: no failed rewrite is tried again after this.
+  public func stop() { lock.withLock { isStopped = true } }
 
   /// Whether a rewrite is scheduled, queued or left over from launch in this session.
   public var isPending: Bool { lock.withLock { pending } }
@@ -95,6 +105,30 @@ public final class SearchIndexRebuilder: @unchecked Sendable {
     }
   }
 
+  /// After each failed step, also one of a retry.
+  private func rewriteFailed() {
+    let delay: TimeInterval? = lock.withLock {
+      guard !isWaitingToRetry, !isStopped else { return nil }
+      isWaitingToRetry = true
+      defer { retryWait = min(retryWait * 2, LogEmptier.longestWait) }
+      return retryWait
+    }
+    guard let delay else { return }
+    schedule(delay) { [weak self] in
+      guard let self else { return }
+      self.queue.async(qos: .utility) { [weak self] in self?.retry() }
+    }
+  }
+
+  private func retry() {
+    let current: Int? = lock.withLock {
+      isWaitingToRetry = false
+      // A newer delete, or a rewrite under way, gets there by itself. If that fails too, it starts a new wait.
+      return isStopped || pending ? nil : generation
+    }
+    if let current { runStep(expectedGeneration: current) }
+  }
+
   private func runStep(expectedGeneration: Int) {
     guard lock.withLock({ generation == expectedGeneration }) else { return }
     do {
@@ -114,10 +148,13 @@ public final class SearchIndexRebuilder: @unchecked Sendable {
           }
         }
       case .idle, .completed:
-        lock.withLock { if generation == expectedGeneration { pending = false } }
+        lock.withLock {
+          retryWait = LogEmptier.shortestWait
+          if generation == expectedGeneration { pending = false }
+        }
       }
     } catch {
-      // The flag stays set in the store; the next launch retries.
+      // The flag stays set in the store; `rewriteFailed` or the next launch retries.
       onError(String(describing: type(of: error)))
       lock.withLock { if generation == expectedGeneration { pending = false } }
     }
