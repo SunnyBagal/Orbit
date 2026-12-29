@@ -75,6 +75,7 @@ class ScriptSafetyTests(unittest.TestCase):
             ClipboardKinds
             ClipboardSlowApp
             LookCopy
+            SecretGaps
             LibraryChartsRest LibraryRightPicture
             AgentRecent KeptSettings PinNames CalendarReads KeyboardLayouts LibraryCapsLock LibraryQueueUndo QuitDuringAlerts QuitWhileAsking
             SystemPage SystemPicture SystemCost
