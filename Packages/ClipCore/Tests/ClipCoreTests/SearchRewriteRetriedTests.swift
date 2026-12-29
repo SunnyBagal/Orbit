@@ -44,12 +44,16 @@ struct SearchRewriteRetriedTests {
   /// A clip to delete, and an index so large that its rewrite takes many pieces of one page.
   private func addMany() throws -> ItemID {
     let id = try add("q")
+    try fill()
+    #expect(try blocks(with: "q") > 0, "control: the word can be seen")
+    return id
+  }
+
+  private func fill() throws {
     for clip in 0..<80 {
       let words = (0..<24).map { String(format: "%04X_%02X_%02X", clip, $0, (clip * 31 + $0) & 0xFF) }
       _ = try store.copyText(words.joined(separator: " "), clock: Clock())
     }
-    #expect(try blocks(with: "q") > 0, "control: the word can be seen")
-    return id
   }
 
   /// A rebuilder that works in pieces of one page. It takes the place of the usual one.
@@ -228,8 +232,8 @@ extension SearchRewriteRetriedTests {
   @Test("a retry leaves the rest of a Delete Last Hour that failed, and the next launch finishes it")
   func failedHour() throws {
     defer { try? FileManager.default.removeItem(at: folder) }
-    let id = try addMany(), small = inSmallPieces()
-    for clip in 0..<70 { _ = try store.copyText("synthetic clip \(clip)", clock: Clock()) }
+    let id = try add("q"), small = inSmallPieces()
+    for clip in 0..<150 { _ = try store.copyText("synthetic clip \(clip)", clock: Clock()) }
     veto.refuse(1)
     try store.delete(id)
     pass(2)
@@ -245,14 +249,18 @@ extension SearchRewriteRetriedTests {
     try writer.inDatabase { try $0.execute(sql: "ROLLBACK") }
     #expect(try clips() == 50, "control: the second batch failed")
 
+    // Copied after the hour was chosen, so they stay. They give the retry many pieces.
+    try fill()
+    veto.countPieces()
     pass(60)
-    #expect(try clips() == 50, "the person was told that it failed")
+    #expect(veto.pieces > 5, "control: the later pieces are looked at too")
+    #expect(try clips() == 50 + 80, "the person was told that it failed")
     #expect(try !store.isSearchRebuildPending() && blocks(with: "q") == 0, "the retry still does the index")
     #expect(try store.hasPendingDeleteLastHour())
 
     small.launch()
     pass(60)
-    #expect(try clips() == 0)
+    #expect(try clips() == 80)
     #expect(try !store.hasPendingDeleteLastHour() && !store.isSearchRebuildPending())
   }
 
