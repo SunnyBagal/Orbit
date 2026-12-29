@@ -143,11 +143,83 @@ enum DeletedLeavesLaterAppProbe {
     check(refused.indexHoldsWords, "quit: the search rewrite isn't tried again")
   }
 
+  final class Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _isSet = false
+    var isSet: Bool { lock.withLock { _isSet } }
+    func set() { lock.withLock { _isSet = true } }
+  }
+
+  /// The quit as the app runs it, on a store of its own, with a retry in pieces of one page.
+  static func quitBetweenPieces() async throws {
+    let folder = try makeTemporaryStoreDirectory("deleted-leaves-later")
+    let store = try ClipStore(directory: folder), queue = DispatchQueue(label: "orbit.probe.retry-at-quit")
+    var ids: [ItemID] = []
+    for clip in 0..<80 {
+      let words = (0..<24).map { String(format: "%04X_%02X_%02X", clip, $0, (clip * 31 + $0) & 0xFF) }.joined(separator: " ")
+      let outcome = try store.ingest(
+        RecordingSnapshot(changeCount: clip + 1, [(PasteboardTypes.plainText, .text(words))]), context: CaptureContext(now: Date()))
+      if case .stored(let id) = outcome { ids.append(id) }
+    }
+    // The waits end when the probe says so.
+    let waits = Flags()
+    let rebuilder = SearchIndexRebuilder(store: store, queue: queue, pagesPerStep: 1, schedule: { _, work in waits.add(work) })
+    store.setSingleDeleteHandler { [weak rebuilder] in rebuilder?.singleDeleteCommitted() }
+    var open = Configuration()
+    open.allowsUnsafeTransactions = true
+    let other = try DatabaseQueue(path: folder.appendingPathComponent("orbit.sqlite").path, configuration: open)
+    try store.delete(ids[0])
+    try other.inDatabase { try $0.execute(sql: "BEGIN IMMEDIATE") }
+    waits.end()
+    queue.sync {}
+    try other.inDatabase { try $0.execute(sql: "ROLLBACK") }
+
+    // The retry's first piece, a copy whose app never answers, then the retry's next piece.
+    let hangs = Flag(), replied = Flag(), copy = DispatchSemaphore(value: 0)
+    queue.suspend()
+    waits.end()
+    queue.async {
+      hangs.set()
+      copy.wait()
+    }
+    queue.resume()
+    _ = await wait(3) { hangs.isSet }
+    check(hangs.isSet && (try? store.isSearchRebuildPending()) == true, "control: the retry has more to do, behind a copy that hangs")
+    let began = ContinuousClock.now
+    let waitsForSave = NormalQuitCoordinator().request(
+      isBench: false, clearOnQuit: false, searchRebuild: rebuilder, isSaving: { true },
+      stop: {}, drain: {}, clear: {}, onClearFailure: { _ in }, reply: { replied.set() })
+    _ = await wait(8) { replied.isSet }
+    let took = ContinuousClock.now - began
+    check(waitsForSave && replied.isSet && took < .seconds(NormalQuitCoordinator.saveLimit + 1), "quit: a retry doesn't make it wait longer than for the copy")
+    rebuilder.stop()
+    copy.signal()
+    _ = await wait(1)
+    check((try? store.isSearchRebuildPending()) == true, "quit: the retry's next piece doesn't start")
+    let next = SearchIndexRebuilder(store: store, queue: queue)
+    next.launch()
+    let isGone = await wait(10) { (try? store.isSearchRebuildPending()) == false }
+    check(isGone, "launch: the search rewrite is finished")
+  }
+
+  final class Flags: @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiting: [@Sendable () -> Void] = []
+    func add(_ work: @escaping @Sendable () -> Void) { lock.withLock { waiting.append(work) } }
+    func end() {
+      let due = lock.withLock {
+        defer { waiting = [] }
+        return waiting
+      }
+      for work in due { work() }
+    }
+  }
+
   static func main() async {
     setvbuf(stdout, nil, _IOLBF, 0)
     NSApplication.shared.setActivationPolicy(.prohibited)
     LibraryWindow.benchOffscreen = true
-    for (name, run) in [("log", log), ("index", index), ("quit", quit)] {
+    for (name, run) in [("log", log), ("index", index), ("quit", quit), ("quit between pieces", quitBetweenPieces)] {
       do { try await run() } catch { check(false, "\(name) stopped: \(type(of: error))") }
     }
     print(failed == 0 ? "Deleted text leaves later: every check passed." : "Deleted text leaves later: \(failed) checks failed.")
