@@ -817,9 +817,10 @@ final class CaptureService {
     if isAsked { openQuestion = count }
     queue.async { [weak self] in
       // It waited for the copy before. A mark can have come since, and the next copy can be here before anyone looks.
-      let waited = ContinuousClock.now - listed > .milliseconds(5)
+      // A mark that is listed already says all, and a new list could be the next copy's.
+      let settings = polled.applying(store.settings), isMarked = Self.canTakeBack(first.allTypes, settings, byName: false)
+      let waited = !isMarked && ContinuousClock.now - listed > .milliseconds(5)
       let copy = waited ? DispatchQueue.main.sync { MainActor.assumeIsolated { self.map { LivePasteboardSnapshot($0.pasteboard) } } } ?? first : first
-      let settings = polled.applying(store.settings)
       var isSkipped = false
       var snapshot = SealedPasteboardSnapshot.take(
         copy, polledChangeCount: count, settings: settings,
