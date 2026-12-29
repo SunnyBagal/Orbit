@@ -2026,7 +2026,8 @@ public final class ClipStore: @unchecked Sendable {
 
   /// Seconds after a user-initiated delete by which deleted terms must have left the index
   /// segments. Chunked merging falls behind under steady capture (each capture adds a segment),
-  /// so past this the remaining merge runs in one step: a single bounded stall.
+  /// so past this the remaining merge runs in one step: a single bounded stall. A step that failed
+  /// ends the count, and the next try starts a new one.
   public static let defaultSearchRebuildDeadline: TimeInterval = 10
 
   /// Overrides the deadline above (tests use a short one).
@@ -2171,7 +2172,12 @@ public final class ClipStore: @unchecked Sendable {
   @discardableResult
   public func stepSearchIndexRebuild(pages: Int = ClipStore.defaultSearchRebuildPages) throws -> SearchRebuildStepResult {
     do { return try nextRebuildStep(pages: pages) } catch {
-      lock.withLock { rewriteFailedHandler }?()
+      let tellFailed = lock.withLock {
+        // The wait for the next try is no work: each try has the whole deadline for its small pieces.
+        rebuildStartedAt = nil
+        return rewriteFailedHandler
+      }
+      tellFailed?()
       throw error
     }
   }
