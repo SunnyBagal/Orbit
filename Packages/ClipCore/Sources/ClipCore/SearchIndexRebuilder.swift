@@ -50,7 +50,8 @@ public final class SearchIndexRebuilder: @unchecked Sendable {
     store.setRewriteFailedHandler { [weak self] in self?.rewriteFailed() }
   }
 
-  /// For quit: no failed rewrite is tried again after this.
+  /// For quit: no failed rewrite is tried again after this, and one under way ends after its current piece.
+  /// `drainForQuit` still works.
   public func stop() { lock.withLock { isStopped = true } }
 
   /// Whether a rewrite is scheduled, queued or left over from launch in this session.
@@ -124,13 +125,17 @@ public final class SearchIndexRebuilder: @unchecked Sendable {
     let current: Int? = lock.withLock {
       isWaitingToRetry = false
       // A newer delete, or a rewrite under way, gets there by itself. If that fails too, it starts a new wait.
-      return isStopped || pending ? nil : generation
+      guard !isStopped, !pending else { return nil }
+      // From its first piece on, so a quit waits for it. While it only waits in `queue`, perhaps behind a
+      // copy that is stuck, it is left to the next launch.
+      pending = true
+      return generation
     }
     if let current { runStep(expectedGeneration: current) }
   }
 
   private func runStep(expectedGeneration: Int) {
-    guard lock.withLock({ generation == expectedGeneration }) else { return }
+    guard lock.withLock({ generation == expectedGeneration && !isStopped }) else { return }
     do {
       let outcome = try store.stepSearchIndexRebuild(pages: pagesPerStep)
       switch outcome {
