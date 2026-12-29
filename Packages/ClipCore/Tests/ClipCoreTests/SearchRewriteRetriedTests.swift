@@ -18,6 +18,7 @@ struct SearchRewriteRetriedTests {
     rebuilder = SearchIndexRebuilder(store: store, queue: queue, schedule: time.schedule)
     store.setSingleDeleteHandler { [weak rebuilder] in rebuilder?.singleDeleteCommitted() }
     store.db.add(transactionObserver: veto, extent: .databaseLifetime)
+    store.setSearchRebuildClock { [time] in time.uptime }
   }
 
   private func add(_ letter: String) throws -> ItemID {
@@ -175,7 +176,7 @@ private final class RewriteVeto: TransactionObserver, @unchecked Sendable {
 
 private final class MovedTime: @unchecked Sendable {
   private let lock = NSLock()
-  private var now: TimeInterval = 0
+  private var now: TimeInterval = 0, worked: TimeInterval = 0
   private var waiting: [(delay: TimeInterval, due: TimeInterval, work: @Sendable () -> Void)] = []
   private var _started: [TimeInterval] = []
 
@@ -190,6 +191,10 @@ private final class MovedTime: @unchecked Sendable {
       }
     }
   }
+  /// The clock of the rewrite's deadline: it moves with the waits.
+  var uptime: TimeInterval { lock.withLock { now + worked } }
+  /// Time that a step took. No wait comes due by it.
+  func work(for seconds: TimeInterval) { lock.withLock { worked += seconds } }
   func move(by seconds: TimeInterval) {
     let due = lock.withLock {
       now += seconds
