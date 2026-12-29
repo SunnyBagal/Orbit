@@ -50,6 +50,7 @@ public final class ClipStore: @unchecked Sendable {
   private var rebuildStepsSinceMaintenance = 0
   private var rebuildStartedAt: TimeInterval?
   private var rebuildDeadline: TimeInterval = ClipStore.defaultSearchRebuildDeadline
+  private var rebuildClock: @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
   /// The item Orbit most recently planned or recorded a pasteboard write for. With the
   /// item-id marker on the type list, this identifies the own write without reading it.
   private var lastWrittenItemID: ItemID?
@@ -2033,11 +2034,16 @@ public final class ClipStore: @unchecked Sendable {
     lock.withLock { rebuildDeadline = seconds }
   }
 
+  /// The clock that the deadline above is measured on (tests move their own).
+  func setSearchRebuildClock(_ clock: @escaping @Sendable () -> TimeInterval) {
+    lock.withLock { rebuildClock = clock }
+  }
+
   /// Merge page budget for the next rewrite step: `pages`, or everything once the rewrite
   /// has been pending past the deadline. The first call after the flag is set starts the clock.
   private func rebuildStepPages(_ pages: Int) -> Int {
     lock.withLock {
-      let now = ProcessInfo.processInfo.systemUptime
+      let now = rebuildClock()
       let started = rebuildStartedAt ?? now
       rebuildStartedAt = started
       return now - started >= rebuildDeadline ? 1_000_000_000 : pages
