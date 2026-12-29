@@ -321,7 +321,7 @@ enum DragOutAppProbe {
       // Saved on another thread meanwhile. The timed poll gets no turn, so the mark is there before its look.
       var isRead = false
       for _ in 0..<200 where !isRead {
-        usleep(10_000)
+        await pause(10)
         if case .text(let types)? = try? rig.store.dragKind(of: id) { isRead = types.contains(PasteboardTypes.html) }
       }
       check(isRead, "control: the rest was read, without the mark")
