@@ -140,12 +140,17 @@ enum SecretGapsAppProbe {
         check(!before && !first && !second, "\(name), then marked: Paste twice writes nothing", "written \([before, first, second])")
         try await gone(rig, clip, "\(name), Paste")
       }
-      do { // Soltro is paused, which ends its tries
+      // Soltro is paused, which ends its tries. A timed look later than 100 ms after the copy is the last one, as for
+      // every copy: a mark after that is seen when the clip is about to leave.
+      for wait in [0, 130] {
         let (rig, clip) = try await refusedHalf(cause)
         try rig.store.update { $0.paused = true }
-        await rig.look()
+        await pause(wait); await rig.look()
         rig.mark(); await rig.look()
-        try await gone(rig, clip, "\(name), paused, then marked")
+        let isKept = try rig.has(clip), data = rig.drag(clip)?.data(for: PasteboardTypes.plainText)
+        check(data == nil, "\(name), paused, marked after \(wait) ms: a drag gives nothing", "given \(data != nil), still there before it \(isKept)")
+        await rig.settle()
+        try await gone(rig, clip, "\(name), paused, marked after \(wait) ms")
       }
       do {
         let (rig, clip) = try await refusedHalf(cause)
@@ -159,6 +164,12 @@ enum SecretGapsAppProbe {
               "\(types.count) types, dragged \(data != nil), written \(isWritten)")
         rig.end()
       }
+    }
+    do { // one look has to do, as the next copy can come right after it
+      let (rig, clip) = try await refusedHalf(.reference)
+      rig.mark(); await rig.look()
+      check(try !rig.has(clip), "1, its rest can’t be read, then marked: gone after one look, though it still can’t be read", "\(try rig.titles().count) clips")
+      mendAll(rig); rig.end()
     }
     try await unreadText()
   }
