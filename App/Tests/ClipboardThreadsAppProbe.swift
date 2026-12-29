@@ -1,10 +1,12 @@
 import AppKit
 import ClipCore
 import ClipCoreTestSupport
+@_silgen_name("orbit_guard_complete") private func childDone()
 
 /// Another app copies quickly while Soltro looks at the clipboard, asks an app for more, and writes. Soltro reads
 /// copies in the background, and an `NSPasteboard` must not be used by two threads at once: that ends the app.
-/// The other app writes through a reference of its own, so only Soltro's code uses Soltro's object.
+/// The other app is a process of its own: writing through Carbon beside a reader in the same process ends that process
+/// (HIServices keeps a table for a clipboard that the process owns so), and Soltro never writes that way.
 /// Synthetic content, private pasteboards, own stores and defaults.
 @main @MainActor
 enum ClipboardThreadsAppProbe {
@@ -16,36 +18,38 @@ enum ClipboardThreadsAppProbe {
   }
 
   /// What the other app copies: a picture in every second copy, or a text that gets more formats once it is saved.
-  enum Habit { case pictures, additions, texts }
+  enum Habit: String { case pictures, additions, texts }
 
-  final class OtherApp: @unchecked Sendable {
-    private let lock = NSLock(), done = DispatchSemaphore(value: 0), habit: Habit
-    private var isStopped = false, count = 0
+  /// Copies until its input ends. Runs in the other process.
+  final class Copier {
+    private let habit: Habit, board: Pasteboard
+    private var count = 0
     private static var item: PasteboardItemID { PasteboardItemID(bitPattern: 1)! }
     private static let picture = Synthetic.image(width: 60, height: 40, format: .png, seed: 5)
-    init(_ name: NSPasteboard.Name, _ habit: Habit) {
+    init(_ name: String, _ habit: Habit) {
       self.habit = habit
-      var board: Pasteboard?, flavors: CFArray?
-      PasteboardCreate(name.rawValue as CFString, &board)
-      let own = Board(board!)
-      // The first list sets up tables for the whole process, so not on a second thread.
-      put(own.board, 0, [(PasteboardTypes.plainText, Data("synthetic start".utf8))])
-      PasteboardCopyItemFlavors(own.board, Self.item, &flavors)
-      Thread.detachNewThread { [self] in
-        while !lock.withLock({ isStopped }) { copy(to: own.board) }
-        // The last copy comes when Soltro isn't writing any more.
-        put(own.board, 0, [(PasteboardTypes.plainText, Data("synthetic last".utf8))])
-        done.signal()
-      }
+      var board: Pasteboard?
+      PasteboardCreate(name as CFString, &board)
+      self.board = board!
     }
-    private struct Board: @unchecked Sendable { let board: Pasteboard; init(_ board: Pasteboard) { self.board = board } }
+    func run() {
+      let ended = DispatchSemaphore(value: 0)
+      Thread.detachNewThread { _ = readLine(); ended.signal() }
+      while ended.wait(timeout: .now()) == .timedOut { copy(to: board) }
+      // The last copy comes when Soltro isn't writing any more.
+      put(board, 0, [(PasteboardTypes.plainText, Data("synthetic last".utf8))])
+      print("COPIES \(count)")
+      childDone()
+      exit(0)
+    }
     private func put(_ board: Pasteboard, _ wait: UInt32, _ formats: [(String, Data)], adds: Bool = false) {
       if !adds { PasteboardClear(board); _ = PasteboardSynchronize(board) }
       for (type, data) in formats { PasteboardPutItemFlavor(board, Self.item, type as CFString, data as CFData, []) }
       usleep(wait)
     }
     private func copy(to board: Pasteboard) {
-      let number = lock.withLock { count += 1; return count }, text = Data("synthetic copy \(number)".utf8)
+      count += 1
+      let number = count, text = Data("synthetic copy \(number)".utf8)
       let own = (0..<24).map { ("com.example.orbit-private\($0)", text) }
       switch habit {
       case .pictures: put(board, .random(in: 300...3_000), own + [number % 2 == 0 ? (PasteboardTypes.png, Self.picture) : (PasteboardTypes.plainText, text)])
@@ -55,11 +59,22 @@ enum ClipboardThreadsAppProbe {
         put(board, .random(in: 300...2_000), own, adds: true)
       }
     }
+  }
+
+  @MainActor final class OtherApp {
+    private let process = Process(), into = Pipe(), out = Pipe()
+    init(_ name: NSPasteboard.Name, _ habit: Habit) throws {
+      process.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
+      process.environment = ProcessInfo.processInfo.environment.merging(["CLIPBOARD_THREADS_CHILD": "\(habit.rawValue) \(name.rawValue)"]) { $1 }
+      (process.standardInput, process.standardOutput) = (into, out)
+      try process.run()
+    }
     /// How many copies there were before the last one.
     func stop() -> Int {
-      lock.withLock { isStopped = true }
-      done.wait()
-      return count
+      try? into.fileHandleForWriting.close()
+      let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+      process.waitUntilExit()
+      return text.split(separator: "\n").first { $0.hasPrefix("COPIES ") }.flatMap { Int($0.dropFirst(7)) } ?? 0
     }
   }
 
@@ -74,7 +89,7 @@ enum ClipboardThreadsAppProbe {
     }
     /// Runs `step` again and again while the other app copies, then looks for its last copy.
     func run(_ habit: Habit, _ time: Duration, _ name: String, _ step: () async -> Void) async throws {
-      let other = OtherApp(board.name, habit), end = ContinuousClock.now + time
+      let other = try OtherApp(board.name, habit), end = ContinuousClock.now + time
       var steps = 0
       while ContinuousClock.now < end {
         await step()
@@ -114,6 +129,10 @@ enum ClipboardThreadsAppProbe {
     setvbuf(stdout, nil, _IOLBF, 0)
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
+    if let line = ProcessInfo.processInfo.environment["CLIPBOARD_THREADS_CHILD"] {
+      let words = line.split(separator: " ").map(String.init)
+      return Copier(words[1], Habit(rawValue: words[0])!).run()
+    }
     do {
       try await pictures()
       try await additions()
