@@ -264,6 +264,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   private weak var collectMenuItem: NSMenuItem?
   private var clearDispatcher: ClearHistoryDispatcher?
   private var searchRebuild: SearchIndexRebuilder?
+  private var logEmptier: LogEmptier?
   private var captureControls: CaptureControls?
   private lazy var settings = environment.makeSettings()
   private lazy var settingsWindow = SettingsWindow()
@@ -576,6 +577,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       store: store, queue: writers.capture.workQueue,
       onError: { [log] errorType in log.error("search index rebuild failed: \(errorType, privacy: .public)") })
     store.setSingleDeleteHandler { [rebuild] in rebuild.singleDeleteCommitted() }
+    logEmptier = LogEmptier(store: store, queue: writers.capture.workQueue)
     rebuild.launch()
     searchRebuild = rebuild
 
@@ -953,6 +955,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
 
   func applicationWillTerminate(_ notification: Notification) {
     isTerminating = true
+    logEmptier?.stop()
     OrbitWorkspace.shared.stopDiscovery()
     OrbitWorkspace.shared.stopAll()
     dropToNotch?.stop()
