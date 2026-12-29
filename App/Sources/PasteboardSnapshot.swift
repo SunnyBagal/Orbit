@@ -37,8 +37,7 @@ final class PasteboardData: @unchecked Sendable {
   /// Whether no other copy came. A format that an app adds to this one doesn't count.
   var isCurrent: Bool {
     guard let board else { return false }
-    var count = 0
-    return PasteboardGetItemCount(board, &count) == noErr
+    return Self.countItems(board) == noErr
   }
 
   /// `types`: what `NSPasteboard` lists for the item. `nil`: its app didn't give it, another copy came, or it failed.
@@ -69,6 +68,11 @@ final class PasteboardData: @unchecked Sendable {
     guard PasteboardCreate($0.rawValue as CFString, &board) == noErr, let board else { return nil }
     _ = PasteboardSynchronize(board)
     return board
+  }
+  /// Only a probe replaces this, while nothing is read.
+  nonisolated(unsafe) static var countItems: @Sendable (Pasteboard) -> OSStatus = {
+    var count = 0
+    return PasteboardGetItemCount($0, &count)
   }
   @MainActor private static var isReady = false
 
