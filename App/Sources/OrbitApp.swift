@@ -956,6 +956,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   func applicationWillTerminate(_ notification: Notification) {
     isTerminating = true
     logEmptier?.stop()
+    searchRebuild?.stop()
     OrbitWorkspace.shared.stopDiscovery()
     OrbitWorkspace.shared.stopAll()
     dropToNotch?.stop()
