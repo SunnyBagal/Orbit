@@ -194,6 +194,45 @@ extension SearchRewriteRetriedTests {
     #expect(try !store.isSearchRebuildPending() && blocks(with: "q") == 0)
     #expect(!small.isPending)
   }
+
+  @Test("a quit during the first piece of a retry sees it, and finishes the rewrite")
+  func quitDuringRetry() async throws {
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let id = try addMany(), small = inSmallPieces(), seen = Seen()
+    veto.refuse(1)
+    try store.delete(id)
+    pass(2 + 4)
+    veto.countPieces { [weak small] in seen.isPending = small?.isPending }
+    time.move(by: 1)
+    queue.sync {}
+    queue.sync {}
+    #expect(seen.isPending == true, "a quit asks this to know whether it has to wait")
+    await small.drainForQuit()
+    #expect(try !store.isSearchRebuildPending() && blocks(with: "q") == 0)
+    #expect(!small.isPending)
+  }
+
+  @Test("a stop during the first piece of a retry lets no other piece start")
+  func stopDuringRetry() throws {
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let id = try addMany(), small = inSmallPieces()
+    veto.refuse(1)
+    try store.delete(id)
+    pass(2 + 4)
+    veto.countPieces { [weak small] in small?.stop() }
+    pass(60)
+    #expect(veto.pieces == 1)
+    #expect(try store.isSearchRebuildPending(), "the next launch goes on")
+  }
+}
+
+private final class Seen: @unchecked Sendable {
+  private let lock = NSLock()
+  private var _isPending: Bool?
+  var isPending: Bool? {
+    get { lock.withLock { _isPending } }
+    set { lock.withLock { _isPending = newValue } }
+  }
 }
 
 /// Refuses the next commits that change the search index but no clip: the rewrites.
