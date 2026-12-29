@@ -34,6 +34,9 @@ final class PasteboardData: @unchecked Sendable {
     hasFailed = board == nil
   }
 
+  /// Gives nothing, whatever is asked.
+  init() { (board, hasFailed) = (nil, true) }
+
   /// Whether no other copy came. A format that an app adds to this one doesn't count. If the question itself fails,
   /// nobody knows, which isn't the same as another copy: see `hasFailed`.
   var isCurrent: Bool {
@@ -134,12 +137,10 @@ final class LivePasteboardSnapshot: PasteboardSnapshot, TimedPasteboardSnapshot,
   let items: [any PasteboardItemSnapshot]
   var hasFailed: Bool { source.hasFailed }
   private let source: PasteboardData
-  /// Another copy came between its list and the reference to it.
-  private let isMixed: Bool
   private let timings = PasteboardTimingBuffer()
   /// Checked by ClipCore after the lazy data reads: another count if another copy came, or if this one couldn't be
   /// read, so that it isn't saved with less than it has.
-  var currentChangeCount: Int { !isMixed && !hasFailed && source.isCurrent ? changeCount : changeCount + 1 }
+  var currentChangeCount: Int { !hasFailed && source.isCurrent ? changeCount : changeCount + 1 }
 
   /// The types and the change count, for a look that reads nothing.
   @MainActor static func look(at pasteboard: NSPasteboard) -> (types: Set<String>, changeCount: Int) {
@@ -151,13 +152,15 @@ final class LivePasteboardSnapshot: PasteboardSnapshot, TimedPasteboardSnapshot,
     let first = pasteboard.changeCount
     let listed = (pasteboard.pasteboardItems ?? []).map { $0.types.map(\.rawValue) }
     // After the list, as a reference doesn't see a format that another app adds later.
-    let source = PasteboardData(pasteboard), timings = self.timings
-    self.source = source
-    items = listed.enumerated().map { LivePasteboardItem($1, at: $0, from: source, timings: timings) }
+    let made = PasteboardData(pasteboard), timings = self.timings
     // Read after the items: if the pasteboard changed while they were listed, the count
     // is newer than the poll that asked for this snapshot, so capture drops it.
     changeCount = pasteboard.changeCount
-    isMixed = changeCount != first
+    // Another copy came between the list and the reference to it. These types say nothing about that one, which can
+    // be secret, so nothing of it is read.
+    let source = changeCount == first ? made : PasteboardData()
+    self.source = source
+    items = listed.enumerated().map { LivePasteboardItem($1, at: $0, from: source, timings: timings) }
   }
 
   /// Returns and clears recorded per-type read durations (UTI and ms only, never content).
