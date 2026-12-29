@@ -224,6 +224,39 @@ extension SearchRewriteRetriedTests {
     #expect(veto.pieces == 1)
     #expect(try store.isSearchRebuildPending(), "the next launch goes on")
   }
+
+  @Test("a retry leaves the rest of a Delete Last Hour that failed, and the next launch finishes it")
+  func failedHour() throws {
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let id = try addMany(), small = inSmallPieces()
+    for clip in 0..<70 { _ = try store.copyText("synthetic clip \(clip)", clock: Clock()) }
+    veto.refuse(1)
+    try store.delete(id)
+    pass(2)
+    #expect(time.waits == [5], "control: the rewrite failed")
+
+    var hour = store.makeClearBatch(preservingPins: true, hourEnding: Clock().now.addingTimeInterval(60))
+    #expect(try store.stepClear(&hour), "control: more than one batch")
+    var open = Configuration()
+    open.allowsUnsafeTransactions = true
+    let writer = try DatabaseQueue(path: folder.appendingPathComponent("orbit.sqlite").path, configuration: open)
+    try writer.inDatabase { try $0.execute(sql: "BEGIN IMMEDIATE") }
+    #expect(throws: (any Error).self) { try store.stepClear(&hour) }
+    try writer.inDatabase { try $0.execute(sql: "ROLLBACK") }
+    #expect(try clips() == 50, "control: the second batch failed")
+
+    pass(60)
+    #expect(try clips() == 50, "the person was told that it failed")
+    #expect(try !store.isSearchRebuildPending() && blocks(with: "q") == 0, "the retry still does the index")
+    #expect(try store.hasPendingDeleteLastHour())
+
+    small.launch()
+    pass(60)
+    #expect(try clips() == 0)
+    #expect(try !store.hasPendingDeleteLastHour() && !store.isSearchRebuildPending())
+  }
+
+  private func clips() throws -> Int { try store.db.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM item") ?? -1 } }
 }
 
 private final class Seen: @unchecked Sendable {
