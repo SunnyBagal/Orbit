@@ -34,10 +34,13 @@ final class PasteboardData: @unchecked Sendable {
     hasFailed = board == nil
   }
 
-  /// Whether no other copy came. A format that an app adds to this one doesn't count.
+  /// Whether no other copy came. A format that an app adds to this one doesn't count. If the question itself fails,
+  /// nobody knows, which isn't the same as another copy: see `hasFailed`.
   var isCurrent: Bool {
     guard let board else { return false }
-    return Self.countItems(board) == noErr
+    let status = Int(Self.countItems(board))
+    if status != Int(noErr), status != badPasteboardSyncErr { hasFailed = true }
+    return status == Int(noErr)
   }
 
   /// `types`: what `NSPasteboard` lists for the item. `nil`: its app didn't give it, another copy came, or it failed.
