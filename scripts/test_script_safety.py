@@ -73,6 +73,7 @@ class ScriptSafetyTests(unittest.TestCase):
             DragOut DragOutShelf DragLargePictureEnds
             ClipboardThreads
             ClipboardKinds
+            ClipboardSlowApp
             LibraryChartsRest LibraryRightPicture
             AgentRecent KeptSettings PinNames CalendarReads KeyboardLayouts LibraryCapsLock LibraryQueueUndo QuitDuringAlerts QuitWhileAsking
             SystemPage SystemPicture SystemCost
