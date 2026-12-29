@@ -77,6 +77,9 @@ final class QuickLookOverlay: NSView {
     picture.isHidden = !isImage
     textScroll.isHidden = isImage
     text.isEditable = false
+    // Its Copy is plain text, given at once. A rich copy is only promised, and reading such a copy of this
+    // process in the background while the main thread copies again can stop both for good.
+    text.isRichText = false
     text.drawsBackground = false
     text.textContainerInset = NSSize(width: 18, height: 18)
     text.isVerticallyResizable = true
