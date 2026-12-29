@@ -1,0 +1,134 @@
+@testable import ClipCore
+import ClipCoreTestSupport
+import Foundation
+import GRDB
+import Testing
+
+/// The search index still holds the words of a deleted clip until it is rewritten. A rewrite that fails
+/// is tried again. All texts are made up, and the waits run on a clock that the tests move.
+@Suite("Privacy: a search rewrite that failed is tried again")
+struct SearchRewriteRetriedTests {
+  private let folder: URL, store: ClipStore
+  private let time = MovedTime(), queue = DispatchQueue(label: "test.search-rewrite-retried"), veto = RewriteVeto()
+  private let rebuilder: SearchIndexRebuilder
+
+  init() throws {
+    folder = try makeTemporaryStoreDirectory()
+    store = try ClipStore(directory: folder)
+    rebuilder = SearchIndexRebuilder(store: store, queue: queue, schedule: time.schedule)
+    store.setSingleDeleteHandler { [weak rebuilder] in rebuilder?.singleDeleteCommitted() }
+    store.db.add(transactionObserver: veto, extent: .databaseLifetime)
+  }
+
+  private func add(_ letter: String) throws -> ItemID {
+    try #require(try store.copyText(String(repeating: letter, count: 3), clock: Clock()).itemID)
+  }
+
+  /// The blocks of the index that hold the letter's word.
+  private func blocks(with letter: String) throws -> Int {
+    try store.db.read {
+      try Int.fetchOne($0, sql: "SELECT count(*) FROM item_fts_data WHERE id > 10 AND instr(block, CAST(? AS BLOB)) > 0",
+                       arguments: [String(repeating: letter, count: 3)]) ?? -1
+    }
+  }
+
+  /// Moves the clock second by second, and lets the queue finish what came due.
+  private func pass(_ seconds: Int) {
+    for _ in 0..<seconds {
+      time.move(by: 1)
+      for _ in 0..<5 { queue.sync {} }
+    }
+  }
+
+  @Test("once another writer is gone, with no other delete and no restart")
+  func writerLetsGo() throws {
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let id = try add("q")
+    #expect(try blocks(with: "q") == 1, "control: the word can be seen")
+    try store.delete(id)
+    var open = Configuration()
+    open.allowsUnsafeTransactions = true
+    let writer = try DatabaseQueue(path: folder.appendingPathComponent("orbit.sqlite").path, configuration: open)
+    try writer.inDatabase { try $0.execute(sql: "BEGIN IMMEDIATE") }
+    pass(2)
+    #expect(try store.isSearchRebuildPending() && blocks(with: "q") == 1, "control: the rewrite failed")
+
+    try writer.inDatabase { try $0.execute(sql: "ROLLBACK") }
+    pass(600)
+    #expect(try !store.isSearchRebuildPending())
+    #expect(try blocks(with: "q") == 0)
+    #expect(time.waits.isEmpty)
+  }
+
+  @Test("also after a clear, which rewrites at once", arguments: [ClearCommand.clearHistory, .clearAll, .deleteLastHour])
+  func clears(_ command: ClearCommand) throws {
+    defer { try? FileManager.default.removeItem(at: folder) }
+    _ = try add("q")
+    veto.refuse(1)
+    #expect(throws: (any Error).self) {
+      switch command {
+      case .clearHistory: try store.clearHistory()
+      case .clearAll: try store.clearAll()
+      default: try store.deleteLastHour(endingAt: Clock().now.addingTimeInterval(60))
+      }
+    }
+    #expect(try store.isSearchRebuildPending() && blocks(with: "q") == 1, "control: the rewrite failed")
+    pass(600)
+    #expect(try !store.isSearchRebuildPending())
+    #expect(try blocks(with: "q") == 0)
+  }
+}
+
+/// Refuses the next commits that change the search index but no clip: the rewrites.
+private final class RewriteVeto: TransactionObserver, @unchecked Sendable {
+  struct Refused: Error {}
+  private let lock = NSLock()
+  private var left = 0, item = false, index = false
+  func refuse(_ count: Int) { lock.withLock { left = count } }
+
+  func observes(eventsOfKind eventKind: DatabaseEventKind) -> Bool { true }
+  func databaseDidChange(with event: DatabaseEvent) {
+    lock.withLock {
+      if event.tableName == "item" { item = true }
+      if event.tableName.hasPrefix("item_fts") { index = true }
+    }
+  }
+  func databaseWillCommit() throws {
+    let refuses = lock.withLock {
+      guard index, !item, left > 0 else { return false }
+      left -= 1
+      return true
+    }
+    if refuses { throw Refused() }
+  }
+  func databaseDidCommit(_ db: Database) { reset() }
+  func databaseDidRollback(_ db: Database) { reset() }
+  private func reset() { lock.withLock { item = false; index = false } }
+}
+
+private final class MovedTime: @unchecked Sendable {
+  private let lock = NSLock()
+  private var now: TimeInterval = 0
+  private var waiting: [(delay: TimeInterval, due: TimeInterval, work: @Sendable () -> Void)] = []
+  private var _started: [TimeInterval] = []
+
+  /// The waits that run now, and all that were ever started.
+  var waits: [TimeInterval] { lock.withLock { waiting.map(\.delay) } }
+  var started: [TimeInterval] { lock.withLock { _started } }
+  var schedule: SearchIndexRebuilder.Schedule {
+    { [self] delay, work in
+      lock.withLock {
+        _started.append(delay)
+        waiting.append((delay, now + delay, work))
+      }
+    }
+  }
+  func move(by seconds: TimeInterval) {
+    let due = lock.withLock {
+      now += seconds
+      defer { waiting.removeAll { $0.due <= now } }
+      return waiting.filter { $0.due <= now }
+    }
+    for entry in due { entry.work() }
+  }
+}
