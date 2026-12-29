@@ -1,14 +1,17 @@
 import AppKit
 import ClipCore
 import ClipCoreTestSupport
+import SQLite3
 import os
 @_silgen_name("orbit_guard_complete") private func childDone()
 
-/// Four orders in which a secret copy could slip through, or an ordinary one get lost, each one forced:
+/// Six orders in which a secret copy could slip through, or an ordinary one get lost, each one forced:
 /// 1. The rest of a half saved copy couldn't be read or saved, and then the copy is marked as secret.
 /// 2. A copy is marked while the reader still waits for the app before it, and the next copy comes at once.
 /// 3. Another copy comes while a drop is being listed.
 /// 4. The last check whether another copy came fails, though none did.
+/// 5. The store refuses the rest of a half saved copy, and then something comes that a rule can judge.
+/// 6. The rest is listed with its mark, and the next copy comes before it is read.
 /// Synthetic content, private pasteboards, own stores and defaults.
 @main @MainActor
 enum SecretGapsAppProbe {
@@ -47,18 +50,28 @@ enum SecretGapsAppProbe {
   @MainActor final class Rig {
     struct Full: Error {}
     let suite = "orbit-secret-gaps-" + UUID().uuidString, defaults: UserDefaults
-    let board = NSPasteboard.withUniqueName(), store: ClipStore, capture: CaptureService
+    let board = NSPasteboard.withUniqueName(), folder: URL, store: ClipStore, capture: CaptureService
     let isFull = OSAllocatedUnfairLock(initialState: false)
     var told = 0
     init(_ edit: (inout Settings) -> Void = { _ in }) throws {
       defaults = UserDefaults(suiteName: suite)!
-      store = try ClipStore(directory: makeTemporaryStoreDirectory("secret-gaps"))
+      folder = try makeTemporaryStoreDirectory("secret-gaps")
+      store = try ClipStore(directory: folder)
       try store.update(settings: edit)
       let isFull = isFull
       capture = CaptureService(store: store, captureCurrentOnStart: false, defaults: defaults, pasteboard: board,
                                beforeIngest: { if isFull.withLock({ $0 }) { throw Full() } })
       capture.onSaveFailed = { [weak self] _ in self?.told += 1 }
       capture.start()
+    }
+    /// The database itself refuses what a copy needs, so the rules have judged the copy before.
+    func refuseWrites() throws { try run("CREATE TRIGGER refuse BEFORE INSERT ON representation BEGIN SELECT RAISE(ABORT, 'refused'); END") }
+    func acceptWrites() throws { try run("DROP TRIGGER IF EXISTS refuse"); isFull.withLock { $0 = false } }
+    private func run(_ sql: String) throws {
+      var db: OpaquePointer?
+      defer { sqlite3_close(db) }
+      guard sqlite3_open(folder.appendingPathComponent("orbit.sqlite").path, &db) == SQLITE_OK, sqlite3_busy_timeout(db, 5_000) == SQLITE_OK,
+            sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else { throw Failure(what: "sql") }
     }
     func put(_ data: Data, _ type: String) { board.setData(data, forType: .init(type)) }
     func mark() { put(Data(), PasteboardTypes.concealed) }
@@ -345,6 +358,120 @@ enum SecretGapsAppProbe {
     rig.end()
   }
 
+  // MARK: 5. Something to judge after the store's refusal
+
+  static let vault = "org.example.vault"
+  enum Late: String, CaseIterable {
+    case app = "the name of an ignored app", text = "a text that a rule matches"
+    case otherApp = "the name of another app", otherText = "a text that no rule matches", type = "a type that no rule asks for"
+    var isSecret: Bool { self == .app || self == .text }
+    @MainActor func add(to rig: Rig) {
+      switch self {
+      case .app: rig.put(Data(SecretGapsAppProbe.vault.utf8), PasteboardTypes.source)
+      case .otherApp: rig.put(Data("org.example.editor".utf8), PasteboardTypes.source)
+      case .text: rig.put(Data("synthetic secret-12".utf8), PasteboardTypes.plainText)
+      case .otherText: rig.put(Data("synthetic harmless".utf8), PasteboardTypes.plainText)
+      case .type: rig.put(Data("synthetic".utf8), "org.example.synthetic-type")
+      }
+    }
+  }
+  /// The store refuses the rest as a full disk does, after the rules have judged it, or before they could.
+  enum Refusal: String, CaseIterable { case judged = "refused after the rules", unjudged = "refused before the rules" }
+
+  /// An HTML is saved. Its RTF comes, and the store refuses it.
+  static func refusedRest(_ refusal: Refusal) async throws -> (Rig, ItemID) {
+    let rig = try Rig { $0.regexRules = ["secret-[0-9]+"]; $0.ignoredApps = [vault] }
+    rig.board.clearContents()
+    rig.put(Data("<b>synthetic</b>".utf8), PasteboardTypes.html); await rig.look()
+    let clip = try rig.saved()
+    if refusal == .judged { try rig.refuseWrites() } else { rig.isFull.withLock { $0 = true } }
+    rig.put(Data("{\\rtf1 synthetic}".utf8), PasteboardTypes.rtf); await rig.look()
+    guard rig.told == 1 else { throw Failure(what: "the store didn't refuse the rest") }
+    return (rig, clip)
+  }
+
+  static func part5() async throws {
+    for refusal in Refusal.allCases {
+      for late in Late.allCases where late.isSecret {
+        let name = "5, \(refusal.rawValue), then \(late.rawValue)"
+        func gone(_ rig: Rig, _ clip: ItemID, _ how: String) async throws {
+          try rig.acceptWrites()
+          await pause(1_100) // the pause that a refused copy gets
+          await rig.look()
+          check(try !rig.has(clip), "\(name), \(how): and it isn’t kept", "\(try rig.titles().count) clips")
+          rig.end()
+        }
+        do {
+          let (rig, clip) = try await refusedRest(refusal)
+          late.add(to: rig)
+          let data = rig.drag(clip)?.data(for: PasteboardTypes.html)
+          check(data == nil, "\(name): a drag gives nothing", "given \(data != nil)")
+          try await gone(rig, clip, "a drag")
+        }
+        do {
+          let (rig, clip) = try await refusedRest(refusal)
+          let out = rig.drag(clip)
+          late.add(to: rig)
+          let data = out?.data(for: PasteboardTypes.html)
+          check(out != nil && data == nil, "\(name) during a drag: it gives nothing", "drag \(out != nil), given \(data != nil)")
+          try await gone(rig, clip, "during a drag")
+        }
+        for isHeldUp in [false, true] { // the refusal holds up only the first press
+          let (rig, clip) = try await refusedRest(refusal)
+          let before = isHeldUp ? await rig.paste(clip) : false
+          late.add(to: rig)
+          let first = await rig.paste(clip), second = await rig.paste(clip)
+          check(!before && !first && !second, "\(name): Paste twice writes nothing\(isHeldUp ? ", after a press before it" : "")", "written \([before, first, second])")
+          try await gone(rig, clip, isHeldUp ? "three presses" : "two presses")
+        }
+      }
+    }
+    // The disk stays full, and nothing speaks against the clip.
+    for late in Late.allCases where !late.isSecret {
+      for isHeldUp in [false, true] {
+        let (rig, clip) = try await refusedRest(.judged)
+        let before = isHeldUp ? await rig.paste(clip) : false
+        late.add(to: rig)
+        _ = await rig.paste(clip)
+        let data = rig.drag(clip)?.data(for: PasteboardTypes.html), isWritten = await rig.paste(clip)
+        check(!before && data != nil && isWritten, "control 5, \(late.rawValue)\(isHeldUp ? ", after a press before it" : ""): dragged and pasted after one press, though the store still refuses",
+              "dragged \(data != nil), written \(isWritten)")
+        rig.end()
+      }
+    }
+    do { // a type that no rule asks for holds up nothing at all
+      let (rig, clip) = try await refusedRest(.judged)
+      Late.type.add(to: rig)
+      let data = rig.drag(clip)?.data(for: PasteboardTypes.html)
+      check(data != nil, "control 5, \(Late.type.rawValue): dragged at once", "given \(data != nil)")
+      rig.end()
+    }
+  }
+
+  // MARK: 6. A listed mark and a slow reader
+
+  /// The rest of a half is tried again and listed with its mark. The reader starts late, and the next copy is here by
+  /// then. The reader's queue is held, so the order is forced.
+  static func part6() async throws {
+    for isMarked in [false, true] {
+      let (rig, clip) = try await refusedHalf(.store)
+      mendAll(rig)
+      guard let reader = Mirror(reflecting: rig.capture).children.first(where: { $0.label == "sealQueue" })?.value as? DispatchQueue
+      else { throw Failure(what: "no reader queue") }
+      reader.suspend()
+      if isMarked { rig.mark() }
+      let isTried = rig.capture.look() == nil
+      usleep(20_000) // the main thread stays here, so nobody looks meanwhile
+      rig.copy("next")
+      reader.resume()
+      await rig.settle(); await rig.look()
+      let isKept = try rig.has(clip), hasNext = try rig.titles().contains("synthetic next")
+      if isMarked { check(isTried && !isKept && hasNext, "6: listed with its mark, then the next copy came before the reader: not kept", "tried \(isTried), kept \(isKept), next \(hasNext)") }
+      else { check(isTried && isKept && hasNext, "control 6: not marked: both are kept", "tried \(isTried), kept \(isKept), next \(hasNext)") }
+      rig.end()
+    }
+  }
+
   static func main() async {
     alarm(150)
     setvbuf(stdout, nil, _IOLBF, 0)
@@ -352,7 +479,7 @@ enum SecretGapsAppProbe {
     NSApp.setActivationPolicy(.prohibited)
     if let line = ProcessInfo.processInfo.environment["SECRET_GAPS_CHILD"] { return child(line) }
     _ = (createWorks, countWorks) // a static is made at its first use, which must not be after a fault is planted
-    for (name, part) in [("1", part1), ("2", part2), ("3", part3), ("4", part4)] as [(String, @MainActor () async throws -> Void)] {
+    for (name, part) in [("1", part1), ("2", part2), ("3", part3), ("4", part4), ("5", part5), ("6", part6)] as [(String, @MainActor () async throws -> Void)] {
       do { try await part() } catch { mend(); check(false, "\(name) stopped", "\(error)") }
     }
     guard bad == 0 else { print("FAIL SecretGapsAppProbe: \(bad) of \(good + bad) checks"); exit(1) }
