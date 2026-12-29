@@ -310,7 +310,10 @@ final class DropToNotchController {
       defer { pendingWrites.leave() }
       let outcome: DropIngestOutcome
       do {
-        outcome = try ingest(ingestor, box.snapshot, context)
+        let result = try ingest(ingestor, box.snapshot, context)
+        // Its content was fine as far as anyone knows, so don't say that Orbit can't take such a thing.
+        if result == .rejected(.unsupported), (box.snapshot as? any TimedPasteboardSnapshot)?.hasFailed == true { throw UnreadCopy() }
+        outcome = result
       } catch {
         let failure = StorageFailure(error)
         log.error("drop not saved: \(failure.rawValue, privacy: .public)")
