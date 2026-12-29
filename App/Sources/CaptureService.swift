@@ -351,6 +351,7 @@ final class CaptureService {
     self.captureCurrentOnStart = captureCurrentOnStart
     let handled = HandledCopies(defaults, isKept: captureCurrentOnStart)
     self.handled = handled
+    PasteboardData.isSetUp()
     self.pasteboard = pasteboard
     self.store = store
     self.scheduler = PollScheduler(idleSeconds: Self.hidIdleSeconds)
