@@ -57,6 +57,7 @@ public final class ClipStore: @unchecked Sendable {
   private var inFlightThumbnail: String?
   private var failedThumbnails: Set<String> = []
   private var singleDeleteHandler: (@Sendable () -> Void)?
+  private var logKeptHandler: (@Sendable () -> Void)?
   private var limitsTightenedHandler: (@Sendable () -> Void)?
   private var captureChangeOrder: ((@escaping @Sendable () -> Void) -> Void)?
   private var thumbnailWaiters: [String: [ThumbnailWaiter]] = [:]
@@ -1992,6 +1993,12 @@ public final class ClipStore: @unchecked Sendable {
   }
   func tellSingleDelete() { lock.withLock { singleDeleteHandler }?() }
 
+  /// Called when the log could not be emptied and can still hold what was removed, on the removing thread.
+  func setLogKeptHandler(_ handler: (@Sendable () -> Void)?) {
+    lock.withLock { logKeptHandler = handler }
+  }
+  private func tellIfLogKept() { lock.withLock { erasureCheckpointPending ? logKeptHandler : nil }?() }
+
   /// Whether a single delete is still waiting for its index rewrite (persisted).
   public func isSearchRebuildPending() throws -> Bool {
     try db.read(SearchIndex.isRebuildPending)
@@ -2219,7 +2226,7 @@ public final class ClipStore: @unchecked Sendable {
 
   /// Run after a committed removal so secure-deleted pages replace older WAL frames.
   /// The queue serializes one connection, so contention comes from a separate connection.
-  /// Keep an unsuccessful checkpoint pending for the next write after the committed result.
+  /// Keep an unsuccessful checkpoint pending for the next write after the committed result, and for `LogEmptier`.
   @discardableResult
   func checkpointAfterRemoval(required: Bool = true) -> Bool {
     let pending = lock.withLock {
@@ -2227,7 +2234,7 @@ public final class ClipStore: @unchecked Sendable {
       return erasureCheckpointPending
     }
     guard pending else { return true }
-    return db.writeWithoutTransaction { db in
+    let isEmpty = db.writeWithoutTransaction { db in
       // Another writer may have already checkpointed while this call was queued.
       guard lock.withLock({ erasureCheckpointPending }) else { return true }
       do { try db.checkpoint(.truncate) } catch {
@@ -2241,6 +2248,8 @@ public final class ClipStore: @unchecked Sendable {
       lock.withLock { erasureCheckpointPending = false }
       return true
     }
+    if !isEmpty { tellIfLogKept() }
+    return isEmpty
   }
 
   public func clearHistory() throws { try clear(preservingPins: true) }

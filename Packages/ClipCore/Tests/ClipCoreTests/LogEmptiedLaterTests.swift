@@ -10,13 +10,14 @@ import Testing
 struct LogEmptiedLaterTests {
   private let folder: URL, store: ClipStore, clock = Clock()
   private let time = MovedTime(), queue = DispatchQueue(label: "test.log-emptied-later")
-  private let rebuilder: SearchIndexRebuilder
+  private let rebuilder: SearchIndexRebuilder, emptier: LogEmptier
 
   init() throws {
     folder = try makeTemporaryStoreDirectory()
     store = try ClipStore(directory: folder)
     rebuilder = SearchIndexRebuilder(store: store, queue: queue, schedule: time.schedule)
     store.setSingleDeleteHandler { [weak rebuilder] in rebuilder?.singleDeleteCommitted() }
+    emptier = LogEmptier(store: store, queue: queue, schedule: time.schedule)
   }
 
   private func add(_ text: String) throws -> ItemID { try #require(try store.copyText(text, clock: clock).itemID) }
@@ -51,6 +52,7 @@ struct LogEmptiedLaterTests {
     try reader.letGo()
     pass(600)
     #expect(try files(with: marker) == [])
+    #expect(time.waits.isEmpty)
   }
 }
 
@@ -74,10 +76,19 @@ private final class Reader {
 private final class MovedTime: @unchecked Sendable {
   private let lock = NSLock()
   private var now: TimeInterval = 0
-  private var waiting: [(due: TimeInterval, work: @Sendable () -> Void)] = []
+  private var waiting: [(delay: TimeInterval, due: TimeInterval, work: @Sendable () -> Void)] = []
+  private var _started: [TimeInterval] = []
 
+  /// The waits that run now, and all that were ever started.
+  var waits: [TimeInterval] { lock.withLock { waiting.map(\.delay) } }
+  var started: [TimeInterval] { lock.withLock { _started } }
   var schedule: SearchIndexRebuilder.Schedule {
-    { [self] delay, work in lock.withLock { waiting.append((now + delay, work)) } }
+    { [self] delay, work in
+      lock.withLock {
+        _started.append(delay)
+        waiting.append((delay, now + delay, work))
+      }
+    }
   }
   func move(by seconds: TimeInterval) {
     let due = lock.withLock {
