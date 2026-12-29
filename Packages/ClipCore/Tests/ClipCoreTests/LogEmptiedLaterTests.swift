@@ -54,6 +54,85 @@ struct LogEmptiedLaterTests {
     #expect(try files(with: marker) == [])
     #expect(time.waits.isEmpty)
   }
+
+  @Test("a removal that empties the log starts no wait")
+  func nothingLeft() throws {
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let marker = "synthetic marker \(UUID())"
+    try store.delete(try add(marker))
+    #expect(time.waits == [2], "only the search rewrite waits")
+    pass(3)
+    #expect(try files(with: marker) == [])
+    try store.enforceLimits(now: clock.now)
+    #expect(time.waits.isEmpty)
+    #expect(time.started == [2])
+  }
+
+  @Test("after failed tries the waits grow to ten minutes, and start short again once the log is empty")
+  func growingWaits() throws {
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let marker = "synthetic marker \(UUID())"
+    let id = try add(marker)
+    let reader = try Reader(folder)
+    #expect(try store.deleteAndRewrite(id))
+    pass(5 + 10)
+    #expect(time.started == [5, 10, 20], "two tries failed")
+    #expect(try files(with: marker).contains("orbit.sqlite-wal"))
+    #expect(!store.reserve.isLent)
+    pass(3_600 - 15)
+    #expect(time.started == [5, 10, 20, 40, 80, 160, 320, 600, 600, 600, 600, 600])
+    #expect(time.waits == [600], "one wait at a time")
+
+    try reader.letGo()
+    pass(600)
+    #expect(try files(with: marker) == [])
+    #expect(time.waits.isEmpty)
+
+    let second = try Reader(folder), next = try add("synthetic next")
+    let before = time.started.count
+    #expect(try store.deleteAndRewrite(next))
+    #expect(Array(time.started[before...]) == [5])
+    try second.letGo()
+  }
+
+  @Test("several removals share one wait")
+  func shared() throws {
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let ids = try (0..<4).map { try add("synthetic \($0)") }
+    let reader = try Reader(folder)
+    for id in ids { #expect(try store.deleteAndRewrite(id)) }
+    #expect(time.waits == [5])
+    // A saved copy tries by itself, and joins too.
+    _ = try add("synthetic other")
+    #expect(time.waits == [5])
+    try reader.letGo()
+  }
+
+  @Test("a quit while it waits ends it, and nothing starts after")
+  func quit() throws {
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let marker = "synthetic marker \(UUID())"
+    let id = try add(marker), other = try add("synthetic other")
+    let reader = try Reader(folder)
+    #expect(try store.deleteAndRewrite(id))
+    #expect(time.waits == [5])
+    emptier.stop()
+    #expect(try store.deleteAndRewrite(other))
+    try reader.letGo()
+    pass(3_600)
+    #expect(time.started == [5])
+    #expect(try files(with: marker).contains("orbit.sqlite-wal"), "no try ran after the stop")
+  }
+}
+
+extension ClipStore {
+  /// Without the wait that the search rewrite has in the app. Answers whether the log was kept.
+  fileprivate func deleteAndRewrite(_ id: ItemID) throws -> Bool {
+    setSingleDeleteHandler(nil)
+    try delete(id)
+    try rebuildSearchIndexIfPending()
+    return !checkpointAfterRemoval(required: false)
+  }
 }
 
 /// A second connection in the middle of a read.
