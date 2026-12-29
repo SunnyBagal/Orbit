@@ -41,6 +41,24 @@ struct SearchRewriteRetriedTests {
     }
   }
 
+  /// A clip to delete, and an index so large that its rewrite takes many pieces of one page.
+  private func addMany() throws -> ItemID {
+    let id = try add("q")
+    for clip in 0..<80 {
+      let words = (0..<24).map { String(format: "%04X_%02X_%02X", clip, $0, (clip * 31 + $0) & 0xFF) }
+      _ = try store.copyText(words.joined(separator: " "), clock: Clock())
+    }
+    #expect(try blocks(with: "q") > 0, "control: the word can be seen")
+    return id
+  }
+
+  /// A rebuilder that works in pieces of one page. It takes the place of the usual one.
+  private func inSmallPieces() -> SearchIndexRebuilder {
+    let small = SearchIndexRebuilder(store: store, queue: queue, pagesPerStep: 1, schedule: time.schedule)
+    store.setSingleDeleteHandler { [weak small] in small?.singleDeleteCommitted() }
+    return small
+  }
+
   @Test("once another writer is gone, with no other delete and no restart")
   func writerLetsGo() throws {
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -147,12 +165,50 @@ struct SearchRewriteRetriedTests {
   }
 }
 
+extension SearchRewriteRetriedTests {
+  @Test("the waits after failures don't use up the ten seconds: the retry still goes in small pieces")
+  func waitsAreNoWork() throws {
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let id = try addMany(), small = inSmallPieces()
+    veto.refuse(2)
+    try store.delete(id)
+    pass(2 + 5)
+    #expect(time.waits == [10], "control: two tries failed")
+    veto.countPieces()
+    pass(60)
+    #expect(veto.pieces > 5, "one piece holds up new copies and pins until all of it is done")
+    #expect(try !store.isSearchRebuildPending() && blocks(with: "q") == 0)
+    #expect(!small.isPending)
+  }
+
+  @Test("ten seconds of work in a retry still end it in one piece")
+  func workCounts() throws {
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let id = try addMany(), small = inSmallPieces()
+    veto.refuse(2)
+    try store.delete(id)
+    pass(2 + 5)
+    veto.countPieces { [time] in time.work(for: 11) }
+    pass(60)
+    #expect(veto.pieces == 2, "a small piece, and then the rest")
+    #expect(try !store.isSearchRebuildPending() && blocks(with: "q") == 0)
+    #expect(!small.isPending)
+  }
+}
+
 /// Refuses the next commits that change the search index but no clip: the rewrites.
 private final class RewriteVeto: TransactionObserver, @unchecked Sendable {
   struct Refused: Error {}
   private let lock = NSLock()
   private var left = 0, item = false, index = false
+  private var _pieces = 0, onFirst: (@Sendable () -> Void)?
   func refuse(_ count: Int) { lock.withLock { left = count } }
+
+  /// The rewrite's pieces since `countPieces`. `onFirst` runs while the first of them does.
+  var pieces: Int { lock.withLock { _pieces } }
+  func countPieces(onFirst: (@Sendable () -> Void)? = nil) {
+    lock.withLock { _pieces = 0; self.onFirst = onFirst }
+  }
 
   func observes(eventsOfKind eventKind: DatabaseEventKind) -> Bool { true }
   func databaseDidChange(with event: DatabaseEvent) {
@@ -168,6 +224,13 @@ private final class RewriteVeto: TransactionObserver, @unchecked Sendable {
       return true
     }
     if refuses { throw Refused() }
+    let first: (@Sendable () -> Void)? = lock.withLock {
+      guard index, !item else { return nil }
+      _pieces += 1
+      defer { onFirst = nil }
+      return onFirst
+    }
+    first?()
   }
   func databaseDidCommit(_ db: Database) { reset() }
   func databaseDidRollback(_ db: Database) { reset() }
