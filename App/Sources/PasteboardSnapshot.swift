@@ -54,7 +54,13 @@ final class LivePasteboardSnapshot: PasteboardSnapshot, TimedPasteboardSnapshot,
   /// Checked by ClipCore after the lazy data reads.
   var currentChangeCount: Int { pasteboard.changeCount }
 
-  init(_ pasteboard: NSPasteboard) {
+  /// The types and the change count, for a look that reads nothing.
+  @MainActor static func look(at pasteboard: NSPasteboard) -> (types: Set<String>, changeCount: Int) {
+    let types = (pasteboard.pasteboardItems ?? []).flatMap(\.types)
+    return (Set(types.map(\.rawValue)), pasteboard.changeCount)
+  }
+
+  @MainActor init(_ pasteboard: NSPasteboard) {
     self.pasteboard = pasteboard
     let buffer = self.timings
     items = (pasteboard.pasteboardItems ?? []).map { LivePasteboardItem($0, timings: buffer) }
@@ -156,19 +162,17 @@ private final class SealedPasteboardItem: PasteboardItemSnapshot, @unchecked Sen
 final class SealedPasteboardSnapshot: PasteboardSnapshot, TimedPasteboardSnapshot, @unchecked Sendable {
   let changeCount: Int
   let items: [any PasteboardItemSnapshot]
-  private let pasteboard: NSPasteboard
   private let live: LivePasteboardSnapshot
   private let followsLive: Bool
   private let budget: SealedSnapshotBudget
   private let sealedBytes: Int
 
-  var currentChangeCount: Int { followsLive ? pasteboard.changeCount : changeCount }
+  var currentChangeCount: Int { followsLive ? live.currentChangeCount : changeCount }
 
-  private init(changeCount: Int, items: [any PasteboardItemSnapshot], pasteboard: NSPasteboard,
-               live: LivePasteboardSnapshot, followsLive: Bool, budget: SealedSnapshotBudget, sealedBytes: Int) {
+  private init(changeCount: Int, items: [any PasteboardItemSnapshot], live: LivePasteboardSnapshot,
+               followsLive: Bool, budget: SealedSnapshotBudget, sealedBytes: Int) {
     self.changeCount = changeCount
     self.items = items
-    self.pasteboard = pasteboard
     self.live = live
     self.followsLive = followsLive
     self.budget = budget
@@ -182,11 +186,19 @@ final class SealedPasteboardSnapshot: PasteboardSnapshot, TimedPasteboardSnapsho
   /// Reads what capture would keep now, or returns the plain live snapshot when capture would
   /// skip this copy anyway, the queue is over its budget, or nothing needs sealing.
   /// `onSkip` runs in the first case only.
-  static func take(
+  @MainActor static func take(
     _ pasteboard: NSPasteboard, polledChangeCount: Int, settings: Settings, frontmostApp: String?,
     budget: SealedSnapshotBudget, onSkip: () -> Void = {}
   ) -> any PasteboardSnapshot {
-    let live = LivePasteboardSnapshot(pasteboard)
+    take(LivePasteboardSnapshot(pasteboard), polledChangeCount: polledChangeCount, settings: settings,
+         frontmostApp: frontmostApp, budget: budget, onSkip: onSkip)
+  }
+
+  /// The same with a copy that the main thread has listed, on the thread that reads it.
+  static func take(
+    _ live: LivePasteboardSnapshot, polledChangeCount: Int, settings: Settings, frontmostApp: String?,
+    budget: SealedSnapshotBudget, onSkip: () -> Void = {}
+  ) -> any PasteboardSnapshot {
     // A newer copy: this poll's app says nothing about it, so its own poll reads it.
     guard live.changeCount == polledChangeCount else { return live }
     let types = live.allTypes
@@ -234,9 +246,9 @@ final class SealedPasteboardSnapshot: PasteboardSnapshot, TimedPasteboardSnapsho
       }
     }
     let followsLive = SealedCapture.offersImage(types: types) || unsealedLeft
-      || pasteboard.changeCount != polledChangeCount
+      || live.currentChangeCount != polledChangeCount
     return SealedPasteboardSnapshot(
-      changeCount: polledChangeCount, items: sealedItems, pasteboard: pasteboard, live: live,
+      changeCount: polledChangeCount, items: sealedItems, live: live,
       followsLive: followsLive, budget: budget, sealedBytes: total)
   }
 }

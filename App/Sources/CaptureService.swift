@@ -744,16 +744,17 @@ final class CaptureService {
   private var openQuestion: Int?
 
   /// Every clipboard capture enters here. Not private so a probe can submit one without polling.
-  /// The pasteboard is read at the poll, on `sealQueue`, not later on `workQueue`: a held capture
-  /// queue (a long index rewrite) would otherwise read it seconds later and keep only the newest
-  /// copy. Not the main thread: a source that renders its data lazily would stall the UI.
+  /// The copy is listed here, on the main thread, which asks its app for nothing. Its data is read at the
+  /// poll, on `sealQueue`, not later on `workQueue`: a held capture queue (a long index rewrite) would
+  /// otherwise read it seconds later and keep only the newest copy. Not on the main thread: a source that
+  /// renders its data lazily would stall the UI.
   /// `isRest`: a look at what came later. A write by Orbit waits for it, whatever comes of it: until then
   /// the clip that it can take back is still there. `marked`: the types, if they say already that it is secret.
   /// `isAsked`: the copy is saved already, and its app has `answerLimit` for the rest, as the person waits for a paste.
   func submit(_ polled: PolledCapture, isRest: Bool = false, marked: Set<String>? = nil, isAsked: Bool = false) {
     let sealed = SealedSnapshotFuture()
     // Such a question takes no room from the next copies.
-    let board = pasteboard, store = store, budget = isAsked ? SealedSnapshotBudget() : sealBudget, count = polled.changeCount
+    let store = store, budget = isAsked ? SealedSnapshotBudget() : sealBudget, count = polled.changeCount
     // Ignore Next Copy covers one copy, so with others in line it isn't known yet which.
     let isFirst = gate.capturesInFlight == 0
     if isFirst { unsaved = [] }
@@ -762,6 +763,7 @@ final class CaptureService {
       let copy = MarkedCopy(changeCount: count, types: marked)
       return coordinator.submitCapture(polled: polled) { copy }
     }
+    let copy = LivePasteboardSnapshot(pasteboard)
     // Its app can still be answering long after the paste. The next copies are read meanwhile.
     let queue = isAsked ? DispatchQueue(label: "com.sunnybagal.orbit.capture-ask", qos: .userInitiated) : sealQueue
     if isAsked { openQuestion = count }
@@ -769,14 +771,14 @@ final class CaptureService {
       let settings = polled.applying(store.settings)
       var isSkipped = false
       let snapshot = SealedPasteboardSnapshot.take(
-        board, polledChangeCount: count, settings: settings,
+        copy, polledChangeCount: count, settings: settings,
         frontmostApp: polled.context.frontmostAppBundleID, budget: budget, onSkip: {
           isSkipped = true
           guard !isRest, isFirst || !settings.ignoreNextCopy else { return }
           DispatchQueue.main.async { MainActor.assumeIsolated { _ = self?.unsaved.remove(count) } }
         })
       // A picture is read only when it is saved, which has no limit. So its app has to give it here. Never a newer copy's.
-      if isAsked, !isSkipped, snapshot.changeCount == count, board.changeCount == count, let type = SealedCapture.chosenImage(types: snapshot.allTypes) {
+      if isAsked, !isSkipped, snapshot.changeCount == count, snapshot.currentChangeCount == count, let type = SealedCapture.chosenImage(types: snapshot.allTypes) {
         _ = snapshot.items.first { $0.types.contains(type) }?.data(forType: type)
       }
       sealed.set(snapshot)
@@ -816,9 +818,9 @@ final class CaptureService {
     let newest = read.newest
     guard scheduler.isStarted, let copy = newest ?? (beforeWrite || !mayEnd ? read.last : nil), copy.polled.changeCount == lastChangeCount else { return }
     let isLast = mayEnd && ContinuousClock.now - copy.read > .milliseconds(100)
-    let board = LivePasteboardSnapshot(pasteboard), types = board.allTypes, settings = copy.polled.applying(store.settings)
+    let (types, count) = LivePasteboardSnapshot.look(at: pasteboard), settings = copy.polled.applying(store.settings)
     // The next copy came just now, and these can be its types. The next poll takes it.
-    guard board.changeCount == copy.polled.changeCount else { return }
+    guard count == copy.polled.changeCount else { return }
     // Its types may have been there and their data not.
     let lacksData = (copy.clip == nil && !copy.isKnown || !copy.missing.isEmpty) && !types.isEmpty
     let isMore = types != copy.types || lacksData && (newest != nil && isLast || beforeWrite && !copy.isAsked)
