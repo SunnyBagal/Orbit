@@ -77,6 +77,73 @@ struct SearchRewriteRetriedTests {
     #expect(try !store.isSearchRebuildPending())
     #expect(try blocks(with: "q") == 0)
   }
+
+  @Test("after failed tries the waits grow to ten minutes, and start short again once one succeeded")
+  func growingWaits() throws {
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let first = try add("q"), second = try add("w")
+    veto.refuse(.max)
+    try store.delete(first)
+    pass(2 + 5 + 10)
+    #expect(time.started == [2, 5, 10, 20], "the first try and two more failed")
+    #expect(!store.reserve.isLent)
+    pass(3_600 - 15)
+    #expect(time.started == [2, 5, 10, 20, 40, 80, 160, 320, 600, 600, 600, 600, 600])
+    #expect(time.waits == [600], "one wait at a time")
+
+    veto.refuse(0)
+    pass(600)
+    #expect(try !store.isSearchRebuildPending())
+    #expect(time.waits.isEmpty)
+
+    veto.refuse(1)
+    let before = time.started.count
+    try store.delete(second)
+    pass(2)
+    #expect(Array(time.started[before...]) == [2, 5])
+  }
+
+  @Test("several failures share one wait")
+  func shared() throws {
+    defer { try? FileManager.default.removeItem(at: folder) }
+    for letter in ["q", "w", "x"] {
+      _ = try add(letter)
+      veto.refuse(1)
+      #expect(throws: (any Error).self) { try store.clearHistory() }
+    }
+    #expect(time.waits == [5])
+  }
+
+  @Test("a delete during the wait keeps its own quiet time, and one rewrite does for both")
+  func deleteMeanwhile() throws {
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let first = try add("q"), second = try add("w")
+    veto.refuse(1)
+    try store.delete(first)
+    pass(2 + 4)
+    try store.delete(second)
+    pass(1)
+    #expect(time.waits == [2], "the retry came due")
+    #expect(try blocks(with: "q") == 1, "and left the rewrite to the newer delete")
+    pass(1)
+    #expect(try blocks(with: "q") == 0 && blocks(with: "w") == 0)
+    #expect(time.waits.isEmpty)
+  }
+
+  @Test("a quit while it waits ends it, and nothing starts after")
+  func quit() throws {
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let id = try add("q")
+    veto.refuse(2)
+    try store.delete(id)
+    pass(2)
+    #expect(time.waits == [5])
+    rebuilder.stop()
+    pass(3_600)
+    #expect(throws: (any Error).self) { try store.rebuildSearchIndexIfPending() }
+    #expect(time.started == [2, 5])
+    #expect(try store.isSearchRebuildPending() && blocks(with: "q") == 1, "no try ran after the stop")
+  }
 }
 
 /// Refuses the next commits that change the search index but no clip: the rewrites.
