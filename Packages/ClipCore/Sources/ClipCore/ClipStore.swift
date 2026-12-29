@@ -58,6 +58,7 @@ public final class ClipStore: @unchecked Sendable {
   private var failedThumbnails: Set<String> = []
   private var singleDeleteHandler: (@Sendable () -> Void)?
   private var logKeptHandler: (@Sendable () -> Void)?
+  private var rewriteFailedHandler: (@Sendable () -> Void)?
   private var limitsTightenedHandler: (@Sendable () -> Void)?
   private var captureChangeOrder: ((@escaping @Sendable () -> Void) -> Void)?
   private var thumbnailWaiters: [String: [ThumbnailWaiter]] = [:]
@@ -1999,6 +2000,11 @@ public final class ClipStore: @unchecked Sendable {
   }
   private func tellIfLogKept() { lock.withLock { erasureCheckpointPending ? logKeptHandler : nil }?() }
 
+  /// Called when a step of the search index rewrite failed, whoever ran it, on that thread.
+  func setRewriteFailedHandler(_ handler: (@Sendable () -> Void)?) {
+    lock.withLock { rewriteFailedHandler = handler }
+  }
+
   /// Whether a single delete is still waiting for its index rewrite (persisted).
   public func isSearchRebuildPending() throws -> Bool {
     try db.read(SearchIndex.isRebuildPending)
@@ -2155,9 +2161,16 @@ public final class ClipStore: @unchecked Sendable {
   ///
   /// The persisted pending flag is cleared only inside the final chunk's transaction once all
   /// deleted terms have left the index segments. A crash or error mid-merge leaves the flag set
-  /// so the next launch resumes cleanly.
+  /// so `SearchIndexRebuilder` or the next launch resumes cleanly.
   @discardableResult
-  public func stepSearchIndexRebuild(pages requestedPages: Int = ClipStore.defaultSearchRebuildPages) throws -> SearchRebuildStepResult {
+  public func stepSearchIndexRebuild(pages: Int = ClipStore.defaultSearchRebuildPages) throws -> SearchRebuildStepResult {
+    do { return try nextRebuildStep(pages: pages) } catch {
+      lock.withLock { rewriteFailedHandler }?()
+      throw error
+    }
+  }
+
+  private func nextRebuildStep(pages requestedPages: Int) throws -> SearchRebuildStepResult {
     let pages = rebuildStepPages(requestedPages)
     if try hasPendingDeleteLastHour() {
       _ = try stepPendingDeleteLastHour()
