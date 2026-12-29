@@ -131,13 +131,14 @@ public final class SearchIndexRebuilder: @unchecked Sendable {
       pending = true
       return generation
     }
-    if let current { runStep(expectedGeneration: current) }
+    // A Delete Last Hour that failed was reported as failed, so a timer doesn't go on with it.
+    if let current { runStep(expectedGeneration: current, onlyIndex: true) }
   }
 
-  private func runStep(expectedGeneration: Int) {
+  private func runStep(expectedGeneration: Int, onlyIndex: Bool = false) {
     guard lock.withLock({ generation == expectedGeneration && !isStopped }) else { return }
     do {
-      let outcome = try store.stepSearchIndexRebuild(pages: pagesPerStep)
+      let outcome = try store.stepSearchIndexRebuild(pages: pagesPerStep, onlyIndex: onlyIndex)
       switch outcome {
       case .moreWork:
         let shouldContinue = lock.withLock { () -> Bool in
@@ -149,7 +150,7 @@ public final class SearchIndexRebuilder: @unchecked Sendable {
           // Yield to the back of `queue` so clipboard captures and user deletes interleave
           // between ~15-45 ms merge chunks without waiting for the whole 100k rewrite.
           queue.async(qos: .utility) { [weak self] in
-            self?.runStep(expectedGeneration: expectedGeneration)
+            self?.runStep(expectedGeneration: expectedGeneration, onlyIndex: onlyIndex)
           }
         }
       case .idle, .completed:
