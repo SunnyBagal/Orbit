@@ -199,21 +199,63 @@ extension SearchRewriteRetriedTests {
     #expect(!small.isPending)
   }
 
-  @Test("a quit during the first piece of a retry sees it, and finishes the rewrite")
+  @Test("a quit between two pieces of a retry doesn't wait for a copy that hangs, and the next launch goes on")
   func quitDuringRetry() async throws {
     defer { try? FileManager.default.removeItem(at: folder) }
-    let id = try addMany(), small = inSmallPieces(), seen = Seen()
+    let id = try addMany(), small = inSmallPieces(), seen = Seen(), copy = DispatchSemaphore(value: 0)
     veto.refuse(1)
     try store.delete(id)
     pass(2 + 4)
-    veto.countPieces { [weak small] in seen.isPending = small?.isPending }
+    veto.countPieces()
+    // The retry's first piece, then the copy, then the retry's next piece.
+    queue.suspend()
     time.move(by: 1)
-    queue.sync {}
-    queue.sync {}
-    #expect(seen.isPending == true, "a quit asks this to know whether it has to wait")
+    queue.async { [weak small] in
+      seen.isPending = small?.isPending
+      copy.wait()
+    }
+    queue.resume()
+    for _ in 0..<200 where seen.isPending == nil { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(veto.pieces == 1, "control: the first piece is done")
+    #expect(seen.isPending == false, "a quit asks this to know whether it has to wait")
+
+    let quit = Task {
+      await small.drainForQuit()
+      seen.isOver = true
+    }
+    for _ in 0..<200 where !seen.isOver { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(seen.isOver, "the quit waits for the copy")
+    copy.signal()
+    await quit.value
+    pass(60)
+    #expect(veto.pieces == 1, "no piece after the quit")
+    #expect(try store.isSearchRebuildPending())
+    try launchAgain()
+  }
+
+  @Test("a retry whose first piece fails while Orbit quits is left to the next launch")
+  func failsDuringQuit() async throws {
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let id = try addMany(), small = inSmallPieces(), seen = Seen()
+    veto.refuse(2)
+    try store.delete(id)
+    pass(2 + 4)
+    veto.countPieces { [weak small] in seen.isPending = small?.isPending }
+    pass(1)
+    #expect(veto.pieces == 0, "control: the piece failed")
+    #expect(seen.isPending == false, "a quit that comes during the piece doesn't wait for it")
     await small.drainForQuit()
+    pass(3_600)
+    #expect(veto.pieces == 0 && time.waits.isEmpty)
+    #expect(try store.isSearchRebuildPending())
+    try launchAgain()
+  }
+
+  private func launchAgain() throws {
+    let next = SearchIndexRebuilder(store: store, queue: queue, schedule: time.schedule)
+    next.launch()
+    pass(60)
     #expect(try !store.isSearchRebuildPending() && blocks(with: "q") == 0)
-    #expect(!small.isPending)
   }
 
   @Test("a stop during the first piece of a retry lets no other piece start")
@@ -269,10 +311,14 @@ extension SearchRewriteRetriedTests {
 
 private final class Seen: @unchecked Sendable {
   private let lock = NSLock()
-  private var _isPending: Bool?
+  private var _isPending: Bool?, _isOver = false
   var isPending: Bool? {
     get { lock.withLock { _isPending } }
     set { lock.withLock { _isPending = newValue } }
+  }
+  var isOver: Bool {
+    get { lock.withLock { _isOver } }
+    set { lock.withLock { _isOver = newValue } }
   }
 }
 
@@ -284,7 +330,7 @@ private final class RewriteVeto: TransactionObserver, @unchecked Sendable {
   private var _pieces = 0, onFirst: (@Sendable () -> Void)?
   func refuse(_ count: Int) { lock.withLock { left = count } }
 
-  /// The rewrite's pieces since `countPieces`. `onFirst` runs while the first of them does.
+  /// The rewrite's pieces since `countPieces`, without refused ones. `onFirst` runs while the first try does.
   var pieces: Int { lock.withLock { _pieces } }
   func countPieces(onFirst: (@Sendable () -> Void)? = nil) {
     lock.withLock { _pieces = 0; self.onFirst = onFirst }
@@ -298,19 +344,18 @@ private final class RewriteVeto: TransactionObserver, @unchecked Sendable {
     }
   }
   func databaseWillCommit() throws {
-    let refuses = lock.withLock {
-      guard index, !item, left > 0 else { return false }
-      left -= 1
-      return true
-    }
-    if refuses { throw Refused() }
-    let first: (@Sendable () -> Void)? = lock.withLock {
-      guard index, !item else { return nil }
-      _pieces += 1
+    let (refuses, first): (Bool, (@Sendable () -> Void)?) = lock.withLock {
+      guard index, !item else { return (false, nil) }
       defer { onFirst = nil }
-      return onFirst
+      guard left > 0 else {
+        _pieces += 1
+        return (false, onFirst)
+      }
+      left -= 1
+      return (true, onFirst)
     }
     first?()
+    if refuses { throw Refused() }
   }
   func databaseDidCommit(_ db: Database) { reset() }
   func databaseDidRollback(_ db: Database) { reset() }
