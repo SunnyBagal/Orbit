@@ -2606,6 +2606,8 @@ public final class ClipStore: @unchecked Sendable {
         checkpointAfterRemoval()
         loan.end()
       }
+      // A step that failed after clips went leaves the log without a try.
+      if !hasMore { tellIfLogKept() }
     }
     do {
       hasMore = try nextLimitsStep(&pass, now: now)

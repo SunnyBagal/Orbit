@@ -123,6 +123,24 @@ struct LogEmptiedLaterTests {
     #expect(time.started == [5])
     #expect(try files(with: marker).contains("orbit.sqlite-wal"), "no try ran after the stop")
   }
+
+  @Test("a pass over the limits that fails after clips went starts the wait")
+  func failedLimits() throws {
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let marker = "synthetic marker \(UUID())"
+    _ = try add(marker)
+    for n in 0...ClipStore.limitsBatchSize { _ = try add("synthetic \(n)") }
+    try store.update(settings: { $0.historyLimit = 1 })
+    let disk = RemovalInPartsTests.Disk()
+    store.db.add(transactionObserver: disk, extent: .databaseLifetime)
+    disk.fill { $0 == 2 }
+    var limits = ClipStore.LimitsPass()
+    #expect(try store.stepLimits(&limits, now: clock.now))
+    #expect(throws: (any Error).self) { try store.stepLimits(&limits, now: clock.now) }
+    #expect(time.waits == [5])
+    pass(5)
+    #expect(try files(with: marker) == [])
+  }
 }
 
 extension ClipStore {
