@@ -86,10 +86,8 @@ final class PasteboardData: @unchecked Sendable {
   /// it, on a clipboard of its own, before another thread gets a reference. If it fails, the next copy tries again.
   @MainActor @discardableResult static func isSetUp() -> Bool {
     if isReady { return true }
-    let own = NSPasteboard.withUniqueName()
+    let own = ClipboardDoor.ownBoard()
     defer { own.releaseGlobally() }
-    own.clearContents()
-    own.setString("-", forType: .string)
     var item: PasteboardItemID?, types: CFArray?, data: CFData?
     guard let board = create(own.name), PasteboardGetItemIdentifier(board, 1, &item) == noErr, let item else { return false }
     isReady = PasteboardCopyItemFlavors(board, item, &types) == noErr
