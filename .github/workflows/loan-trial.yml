@@ -1,0 +1,46 @@
+# A trial, never merged (T593): one core test's steps on a full disk, many times, each with its free bytes.
+name: loan-trial
+
+on:
+  push:
+    branches: [trial/loan-on-full-disk-1229]
+
+permissions:
+  contents: read
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer # as in ci.yml
+
+concurrency:
+  group: loan-trial
+  cancel-in-progress: true
+
+jobs:
+  loan:
+    name: Loan on a full disk (${{ matrix.load }})
+    runs-on: xcode-27
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        load: [alone, whole core run]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      # New rounds start for 35 minutes at most. The tests' made-up data only: sizes, times and error codes.
+      - name: Rounds
+        env:
+          LOAD: ${{ matrix.load }}
+        run: |
+          cd Packages/ClipCore
+          swift build --build-tests
+          only=(--filter 'ReserveLoanTests|LoanTruthTests')
+          [ "$LOAD" = alone ] || only=()
+          end=$(( $(date +%s) + 2100 )); n=0
+          while [ "$(date +%s)" -lt "$end" ] && [ "$n" -lt 20 ]; do
+            n=$((n + 1)); echo "ROUND $n $(date +%T)"
+            swift test --skip-build "${only[@]}" > "$RUNNER_TEMP/round.log" 2>&1 || true
+            grep -E '^T593|✘ Test .*(ReserveLoan|LoanTruth)|Test run with' "$RUNNER_TEMP/round.log" | cut -c1-600 || true
+          done
