@@ -2169,9 +2169,13 @@ public final class ClipStore: @unchecked Sendable {
   /// The persisted pending flag is cleared only inside the final chunk's transaction once all
   /// deleted terms have left the index segments. A crash or error mid-merge leaves the flag set
   /// so `SearchIndexRebuilder` or the next launch resumes cleanly.
+  ///
+  /// `onlyIndex` leaves the persisted Delete Last Hour batches alone.
   @discardableResult
-  public func stepSearchIndexRebuild(pages: Int = ClipStore.defaultSearchRebuildPages) throws -> SearchRebuildStepResult {
-    do { return try nextRebuildStep(pages: pages) } catch {
+  public func stepSearchIndexRebuild(
+    pages: Int = ClipStore.defaultSearchRebuildPages, onlyIndex: Bool = false
+  ) throws -> SearchRebuildStepResult {
+    do { return try nextRebuildStep(pages: pages, onlyIndex: onlyIndex) } catch {
       let tellFailed = lock.withLock {
         // The wait for the next try is no work: each try has the whole deadline for its small pieces.
         rebuildStartedAt = nil
@@ -2182,9 +2186,9 @@ public final class ClipStore: @unchecked Sendable {
     }
   }
 
-  private func nextRebuildStep(pages requestedPages: Int) throws -> SearchRebuildStepResult {
+  private func nextRebuildStep(pages requestedPages: Int, onlyIndex: Bool) throws -> SearchRebuildStepResult {
     let pages = rebuildStepPages(requestedPages)
-    if try hasPendingDeleteLastHour() {
+    if try !onlyIndex && hasPendingDeleteLastHour() {
       _ = try stepPendingDeleteLastHour()
       if try hasPendingDeleteLastHour() || isSearchRebuildPending() {
         return .moreWork
