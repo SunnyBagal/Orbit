@@ -93,6 +93,7 @@ enum ClipboardThreadsAppProbe {
       var steps = 0
       while ContinuousClock.now < end {
         await step()
+        for _ in 0..<5 { useAsAppKit() }
         steps += 1
         try await Task.sleep(for: .microseconds(300))
       }
@@ -101,6 +102,13 @@ enum ClipboardThreadsAppProbe {
       let isSaved = try store.page(.text, limit: 5).items.contains { $0.title == "synthetic last" }
       check(copies > 100 && isSaved, name + ": it goes on, and the last copy is saved", "\(copies) copies, \(steps) times")
       capture.stop(); board.releaseGlobally(); defaults.removePersistentDomain(forName: suite)
+    }
+    /// The main thread uses the clipboard too, whatever Soltro is reading: AppKit lists it for Paste in a menu or a text field.
+    private func useAsAppKit() {
+      autoreleasepool {
+        _ = board.availableType(from: [.string, .png])
+        _ = board.pasteboardItems?.first?.types
+      }
     }
     func settle() async { await capture.drain(); try? await Task.sleep(for: .milliseconds(20)); await capture.drain() }
   }
