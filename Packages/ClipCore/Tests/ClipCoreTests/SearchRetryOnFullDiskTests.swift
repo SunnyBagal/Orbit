@@ -95,6 +95,40 @@ struct SearchRetryOnFullDiskTests {
     #expect(try clips() == 80 && waits.started == [2, 5], "nothing was deleted or told")
   }
 
+  @Test("writes nothing while the limits have the reserve's room, and gets there once they are done")
+  func waitsForALoan() throws {
+    for clip in 0..<200 { _ = try store.copyText("synthetic \(clip) \(UUID())", clock: clock) }
+    let id = try #require(try store.copyText("synthetic deleted", clock: clock).itemID)
+    try store.delete(id)
+    var open = Configuration()
+    open.allowsUnsafeTransactions = true
+    let writer = try DatabaseQueue(path: folder.appendingPathComponent("orbit.sqlite").path, configuration: open)
+    try writer.inDatabase { try $0.execute(sql: "BEGIN IMMEDIATE") }
+    passWaits()
+    try writer.inDatabase { try $0.execute(sql: "ROLLBACK") }
+    #expect(try waits.started == [2, 5] && store.isSearchRebuildPending(), "control: the rewrite failed")
+
+    try store.update(settings: { $0.historyLimit = 80 })
+    let commits = Waits()
+    disk.fill({ $0 == 1 }) { _, _ in commits.schedule(0) {} }
+    var pass = ClipStore.LimitsPass()
+    #expect(try store.stepLimits(&pass, now: clock.now))
+    #expect(try store.stepLimits(&pass, now: clock.now))
+    #expect(try store.reserve.isLent && clips() == 150, "control: one batch is gone, and the next one needs the room too")
+    let before = commits.started.count
+
+    passWaits()
+    #expect(commits.started.count == before, "the retry wrote into the room that was lent for a removal")
+    #expect(try store.isSearchRebuildPending())
+    #expect(waits.started == [2, 5, 10], "it counts as a try that failed")
+
+    while try store.stepLimits(&pass, now: clock.now) {}
+    #expect(try !store.reserve.isLent && clips() == 80, "control: the limits are done")
+    passWaits()
+    #expect(try !store.isSearchRebuildPending(), "the next one gets there")
+    #expect(waits.started == [2, 5, 10], "and nothing is left to try")
+  }
+
   private func reserveFile() throws -> Int? {
     try FileManager.default.attributesOfItem(atPath: folder.path + "/" + DiskReserve.fileName)[.systemFileNumber] as? Int
   }
