@@ -547,7 +547,8 @@ final class CaptureService {
   private var isUnjudged: Bool {
     guard let copy = refused.newest, let half = copy.half, half.clip != nil else { return false }
     let (types, count) = LivePasteboardSnapshot.look(at: pasteboard)
-    return count == copy.polled.changeCount && (copy.isUnread || !types.isSubset(of: copy.judged)) && Self.isNewToRules(types, half, copy.polled.applying(store.settings))
+    return count == copy.polled.changeCount
+      && Self.isNewToRules(copy.isUnread ? types : types.subtracting(copy.judged), half, copy.polled.applying(store.settings))
   }
 
   /// Takes a copy that the poll hasn't seen, and what was added since to one that it has: a mark as
