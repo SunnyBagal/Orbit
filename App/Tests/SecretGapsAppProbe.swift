@@ -5,13 +5,14 @@ import SQLite3
 import os
 @_silgen_name("orbit_guard_complete") private func childDone()
 
-/// Six orders in which a secret copy could slip through, or an ordinary one get lost, each one forced:
+/// Seven orders in which a secret copy could slip through, or an ordinary one get lost, each one forced:
 /// 1. The rest of a half saved copy couldn't be read or saved, and then the copy is marked as secret.
 /// 2. A copy is marked while the reader still waits for the app before it, and the next copy comes at once.
 /// 3. Another copy comes while a drop is being listed.
 /// 4. The last check whether another copy came fails, though none did.
 /// 5. The store refuses the rest of a half saved copy, and then something comes that a rule can judge.
 /// 6. The rest is listed with its mark, and the next copy comes before it is read.
+/// 7. As 5, but what a rule can judge was named with the rest, and is given only after the refusal.
 /// Synthetic content, private pasteboards, own stores and defaults.
 @main @MainActor
 enum SecretGapsAppProbe {
@@ -380,13 +381,15 @@ enum SecretGapsAppProbe {
 
   /// An HTML is saved. The rest comes, and the store refuses it. `isRich`: the rest is an RTF, and macOS lists a plain
   /// text of its own with it, so a late text would be nothing new there.
-  static func refusedRest(_ refusal: Refusal, isRich: Bool = false) async throws -> (Rig, ItemID) {
+  /// `named`: a type that its app lists with the rest and doesn't give yet.
+  static func refusedRest(_ refusal: Refusal, isRich: Bool = false, named: String? = nil) async throws -> (Rig, ItemID) {
     let rig = try Rig { $0.regexRules = ["secret-[0-9]+"]; $0.ignoredApps = [vault] }
     rig.board.clearContents()
     rig.put(Data("<b>synthetic</b>".utf8), PasteboardTypes.html); await rig.look()
     let clip = try rig.saved()
     if refusal == .judged { try rig.refuseWrites() } else { rig.isFull.withLock { $0 = true } }
     if isRich { rig.put(Data("{\\rtf1 synthetic}".utf8), PasteboardTypes.rtf) } else { rig.put(Data("synthetic".utf8), "org.example.synthetic-rest") }
+    if let named { rig.board.addTypes([.init(named)], owner: nil) }
     await rig.look()
     guard rig.told == 1 else { throw Failure(what: "the store didn't refuse the rest") }
     return (rig, clip)
@@ -473,6 +476,43 @@ enum SecretGapsAppProbe {
     }
   }
 
+  // MARK: 7. Named with the rest, given after the store's refusal
+
+  static func part7() async throws {
+    for late in Late.allCases where late != .type {
+      let type = late == .app || late == .otherApp ? PasteboardTypes.source : PasteboardTypes.plainText
+      let name = "7, \(late.rawValue), named with the rest and given after the refusal"
+      for isDrag in late.isSecret ? [true, false] : [false] {
+        let (rig, clip) = try await refusedRest(.judged, named: type)
+        let before = LivePasteboardSnapshot.look(at: rig.board)
+        late.add(to: rig)
+        guard LivePasteboardSnapshot.look(at: rig.board) == before, before.types.contains(type) else { throw Failure(what: "it can be seen in the list") }
+        if isDrag {
+          let data = rig.drag(clip)?.data(for: PasteboardTypes.html)
+          check(data == nil, "\(name): a drag gives nothing", "given \(data != nil)")
+        } else {
+          let first = await rig.paste(clip), second = await rig.paste(clip)
+          if late.isSecret { check(!first && !second, "\(name): Paste twice writes nothing", "written \([first, second])") }
+          else { check(second, "control \(name): pasted after one press, though the store still refuses", "written \([first, second])") }
+        }
+        if late.isSecret {
+          try rig.acceptWrites()
+          let isWritten = await rig.paste(clip)
+          check(try !isWritten && !rig.has(clip), "\(name), \(isDrag ? "a drag" : "two presses"): the store works again, and it isn’t pasted or kept", "written \(isWritten), \(try rig.titles().count) clips")
+        }
+        rig.end()
+      }
+    }
+    for type in [PasteboardTypes.source, PasteboardTypes.plainText] { // its app never gives it
+      let (rig, clip) = try await refusedRest(.judged, named: type)
+      let first = await rig.paste(clip)
+      let data = rig.drag(clip)?.data(for: PasteboardTypes.html), second = await rig.paste(clip)
+      check(data != nil && second, "control 7, \(type == PasteboardTypes.source ? "a name" : "a text") that never comes: dragged and pasted after one press, though the store still refuses",
+            "written \([first, second]), dragged \(data != nil)")
+      rig.end()
+    }
+  }
+
   static func main() async {
     alarm(150)
     setvbuf(stdout, nil, _IOLBF, 0)
@@ -480,7 +520,7 @@ enum SecretGapsAppProbe {
     NSApp.setActivationPolicy(.prohibited)
     if let line = ProcessInfo.processInfo.environment["SECRET_GAPS_CHILD"] { return child(line) }
     _ = (createWorks, countWorks) // a static is made at its first use, which must not be after a fault is planted
-    for (name, part) in [("1", part1), ("2", part2), ("3", part3), ("4", part4), ("5", part5), ("6", part6)] as [(String, @MainActor () async throws -> Void)] {
+    for (name, part) in [("1", part1), ("2", part2), ("3", part3), ("4", part4), ("5", part5), ("6", part6), ("7", part7)] as [(String, @MainActor () async throws -> Void)] {
       do { try await part() } catch { mend(); check(false, "\(name) stopped", "\(error)") }
     }
     guard bad == 0 else { print("FAIL SecretGapsAppProbe: \(bad) of \(good + bad) checks"); exit(1) }
