@@ -378,14 +378,16 @@ enum SecretGapsAppProbe {
   /// The store refuses the rest as a full disk does, after the rules have judged it, or before they could.
   enum Refusal: String, CaseIterable { case judged = "refused after the rules", unjudged = "refused before the rules" }
 
-  /// An HTML is saved. Its RTF comes, and the store refuses it.
-  static func refusedRest(_ refusal: Refusal) async throws -> (Rig, ItemID) {
+  /// An HTML is saved. The rest comes, and the store refuses it. `isRich`: the rest is an RTF, and macOS lists a plain
+  /// text of its own with it, so a late text would be nothing new there.
+  static func refusedRest(_ refusal: Refusal, isRich: Bool = false) async throws -> (Rig, ItemID) {
     let rig = try Rig { $0.regexRules = ["secret-[0-9]+"]; $0.ignoredApps = [vault] }
     rig.board.clearContents()
     rig.put(Data("<b>synthetic</b>".utf8), PasteboardTypes.html); await rig.look()
     let clip = try rig.saved()
     if refusal == .judged { try rig.refuseWrites() } else { rig.isFull.withLock { $0 = true } }
-    rig.put(Data("{\\rtf1 synthetic}".utf8), PasteboardTypes.rtf); await rig.look()
+    if isRich { rig.put(Data("{\\rtf1 synthetic}".utf8), PasteboardTypes.rtf) } else { rig.put(Data("synthetic".utf8), "org.example.synthetic-rest") }
+    await rig.look()
     guard rig.told == 1 else { throw Failure(what: "the store didn't refuse the rest") }
     return (rig, clip)
   }
@@ -396,9 +398,8 @@ enum SecretGapsAppProbe {
         let name = "5, \(refusal.rawValue), then \(late.rawValue)"
         func gone(_ rig: Rig, _ clip: ItemID, _ how: String) async throws {
           try rig.acceptWrites()
-          await pause(1_100) // the pause that a refused copy gets
-          await rig.look()
-          check(try !rig.has(clip), "\(name), \(how): and it isn’t kept", "\(try rig.titles().count) clips")
+          let isWritten = await rig.paste(clip) // tries it again at once, however long the pauses are by now
+          check(try !isWritten && !rig.has(clip), "\(name), \(how): the store works again, and it isn’t pasted or kept", "written \(isWritten), \(try rig.titles().count) clips")
           rig.end()
         }
         do {
@@ -439,11 +440,11 @@ enum SecretGapsAppProbe {
         rig.end()
       }
     }
-    do { // a type that no rule asks for holds up nothing at all
-      let (rig, clip) = try await refusedRest(.judged)
+    for isRich in [false, true] { // a type that no rule asks for holds up nothing at all
+      let (rig, clip) = try await refusedRest(.judged, isRich: isRich)
       Late.type.add(to: rig)
       let data = rig.drag(clip)?.data(for: PasteboardTypes.html)
-      check(data != nil, "control 5, \(Late.type.rawValue): dragged at once", "given \(data != nil)")
+      check(data != nil, "control 5, \(Late.type.rawValue)\(isRich ? ", after a text that was judged" : ""): dragged at once", "given \(data != nil)")
       rig.end()
     }
   }
