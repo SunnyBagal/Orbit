@@ -2172,6 +2172,7 @@ public final class ClipStore: @unchecked Sendable {
   ///
   /// `onlyIndex` is for a retry: it leaves the persisted Delete Last Hour batches alone, and on a full disk it
   /// fails. The reserve is for the first try: with a loan, `removing` also deletes clips and tells of it.
+  /// Emptying the log afterwards may borrow it: that deletes nothing.
   @discardableResult
   public func stepSearchIndexRebuild(
     pages: Int = ClipStore.defaultSearchRebuildPages, onlyIndex: Bool = false
@@ -2232,7 +2233,7 @@ public final class ClipStore: @unchecked Sendable {
         rebuildStepsSinceMaintenance = 0
         rebuildStartedAt = nil
       }
-      checkpointAfterRemoval(mayBorrow: !onlyIndex)
+      checkpointAfterRemoval()
       db.writeWithoutTransaction { db in
         try? db.execute(sql: "PRAGMA shrink_memory")
       }
@@ -2259,7 +2260,7 @@ public final class ClipStore: @unchecked Sendable {
   /// The queue serializes one connection, so contention comes from a separate connection.
   /// Keep an unsuccessful checkpoint pending for the next write after the committed result, and for `LogEmptier`.
   @discardableResult
-  func checkpointAfterRemoval(required: Bool = true, mayBorrow: Bool = true) -> Bool {
+  func checkpointAfterRemoval(required: Bool = true) -> Bool {
     let pending = lock.withLock {
       if required { erasureCheckpointPending = true }
       return erasureCheckpointPending
@@ -2271,7 +2272,7 @@ public final class ClipStore: @unchecked Sendable {
       do { try db.checkpoint(.truncate) } catch {
         // A log can't even be made shorter on a full disk, and it still holds what was removed.
         // Room doesn't help while another connection reads.
-        guard mayBorrow, (error as? DatabaseError)?.resultCode.primaryResultCode != .SQLITE_BUSY, reserve.mayBeFull else { return false }
+        guard (error as? DatabaseError)?.resultCode.primaryResultCode != .SQLITE_BUSY, reserve.mayBeFull else { return false }
         let loan = reserve.borrow()
         defer { loan.end() }
         guard (try? db.checkpoint(.truncate)) != nil else { return false }
