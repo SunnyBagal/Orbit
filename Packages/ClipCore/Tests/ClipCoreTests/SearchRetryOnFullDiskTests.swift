@@ -5,7 +5,8 @@ import GRDB
 import Testing
 
 /// A search rewrite that is tried again on a full disk waits for room. It doesn't borrow the reserve: what a
-/// loan removes first, and tells of, would go on with a Delete Last Hour that had failed. All texts are made up.
+/// loan removes first, and tells of, would go on with a Delete Last Hour that had failed. Only emptying the log
+/// after it borrows, as that removes no clip. All texts are made up.
 @Suite("A search rewrite tried again on a full disk", .serialized)
 struct SearchRetryOnFullDiskTests {
   private let image: FullDiskTests.SmallDisk, folder: URL, store: ClipStore, clock = Clock()
@@ -63,6 +64,54 @@ struct SearchRetryOnFullDiskTests {
     #expect(try !store.isSearchRebuildPending(), "with room the next one gets there")
     #expect(try clips() == 50 + 80, "the person was told that it failed")
     #expect(try store.hasPendingDeleteLastHour())
+  }
+
+  @Test("Privacy: a retry for which the log had room empties the log at once, with the reserve, and deletes nothing")
+  func emptiesTheLog() throws {
+    let id = try #require(try store.copyText("synthetic deleted", clock: clock).itemID)
+    try store.delete(id)
+    var open = Configuration()
+    open.allowsUnsafeTransactions = true
+    let writer = try DatabaseQueue(path: folder.appendingPathComponent("orbit.sqlite").path, configuration: open)
+    try writer.inDatabase { try $0.execute(sql: "BEGIN IMMEDIATE") }
+    passWaits()
+    try writer.inDatabase { try $0.execute(sql: "ROLLBACK") }
+    #expect(waits.started == [2, 5], "control: the rewrite failed")
+
+    // The log stays as large as these made it, and is written again from its start.
+    for clip in 0..<80 { _ = try store.copyText("synthetic later \(clip) \(UUID())", clock: clock) }
+    try store.db.writeWithoutTransaction { _ = try $0.checkpoint(.passive) }
+    store.reserve.keep()
+    let before = try #require(try reserveFile(), "control: the reserve is there")
+    try fillCompletely()
+    let kept = Waits()
+    store.setLogKeptHandler { kept.schedule(0) {} }
+
+    passWaits()
+    #expect(try !store.isSearchRebuildPending(), "control: the retry got there")
+    #expect(try reserveFile() != before, "control: the log couldn't be emptied without the reserve")
+    #expect(try logSize() == 0, "the log can still hold the deleted words")
+    #expect(kept.started.isEmpty, "nobody has to wait and try again")
+    #expect(try clips() == 80 && waits.started == [2, 5], "nothing was deleted or told")
+  }
+
+  private func reserveFile() throws -> Int? {
+    try FileManager.default.attributesOfItem(atPath: folder.path + "/" + DiskReserve.fileName)[.systemFileNumber] as? Int
+  }
+  private func logSize() throws -> Int? {
+    try FileManager.default.attributesOfItem(atPath: folder.path + "/orbit.sqlite-wal")[.size] as? Int
+  }
+
+  /// Writes a file until nothing more fits.
+  private func fillCompletely() throws {
+    let descriptor = Darwin.open(image.url.appendingPathComponent("filler").path, O_WRONLY | O_CREAT | O_APPEND, 0o600)
+    try #require(descriptor >= 0)
+    defer { _ = close(descriptor) }
+    for size in [1 << 20, 1 << 16, 1 << 12] {
+      let block = Data(repeating: 0x41, count: size)
+      while block.withUnsafeBytes({ write(descriptor, $0.baseAddress!, size) }) > 0 {}
+      _ = fsync(descriptor)
+    }
   }
 }
 
