@@ -173,7 +173,7 @@ final class PasteQueueMode {
   private func settleOffer() {
     guard !isOn, let taken = offer, taken.left else { return }
     offer = nil
-    if environment.pasteboard.changeCount == taken.changeCount { Paster.keepPromises(taken.types, on: environment.pasteboard) }
+    Paster.keepPromises(taken.types, of: taken.changeCount, on: environment.pasteboard)
   }
 
   private func closeTap() {

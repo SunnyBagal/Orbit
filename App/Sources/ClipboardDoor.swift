@@ -99,4 +99,12 @@ enum ClipboardDoor {
     if isNew { capture?.wroteNew(own) } else { capture?.wrote(own) }
     return own
   }
+
+  /// A clipboard that only Orbit knows, with a text on it that says nothing. Whoever asks for it releases it.
+  static func ownBoard() -> NSPasteboard {
+    let board = NSPasteboard.withUniqueName()
+    board.clearContents()
+    board.setString("-", forType: .string)
+    return board
+  }
 }

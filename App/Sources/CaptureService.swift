@@ -216,41 +216,73 @@ private final class RefusedCopy: @unchecked Sendable {
     /// The first half of it, which is saved.
     let half: ReadCopy.Copy?
     var tries = 0
+    /// How often it couldn't be read. That says nothing about the store, and the next look reads it anew.
+    var unread = 0
+    /// The last try couldn't read it, so no rule has judged what is new.
+    var isUnread = false
+    /// What it had when the rules passed it and only the write was refused.
+    var judged: Set<String> = []
+    /// What its app had named and not given at that try.
+    var missing: Set<String> = []
     var next = ContinuousClock.now
+    /// It was tried, and is still not saved.
+    var isWaiting: Bool { tries + unread > 0 }
   }
   private let lock = NSLock()
   private var copy: Copy?
   /// The newest copy that isn't to be tried again.
   private var settled = Int.min
+  /// After that many looks a copy that can't be read counts as refused, and the user is told.
+  private static let unreadLimit = 3
 
   var newest: Copy? { lock.withLock { copy } }
   /// A copy is about to be saved. Until `end` it counts as refused.
   func begin(_ polled: PolledCapture, isInitial: Bool, half: ReadCopy.Copy?) {
     lock.withLock {
       guard polled.changeCount > settled else { return copy = nil }
-      let tries = copy?.polled.changeCount == polled.changeCount ? copy?.tries ?? 0 : 0
-      copy = Copy(polled: polled, isInitial: isInitial, half: half, tries: tries)
+      let before = copy?.polled.changeCount == polled.changeCount ? copy : nil
+      copy = Copy(polled: polled, isInitial: isInitial, half: half, tries: before?.tries ?? 0, unread: before?.unread ?? 0,
+                  judged: before?.judged ?? [], missing: before?.missing ?? [])
+    }
+  }
+  /// The store refused the copy after its rules had passed it with these types. What is `missing` counts as judged only
+  /// if it was missing at the try before too, or an app that never gives it would hold the half for ever.
+  func judge(_ types: Set<String>, missing: Set<String>) {
+    lock.withLock {
+      let before = copy?.missing ?? []
+      copy?.judged = types.subtracting(missing.subtracting(before))
+      copy?.missing = missing
     }
   }
   /// Saved, or not to be.
   func end() { lock.withLock { copy = nil } }
-  /// How often it was refused by now, or nil if it isn't to be tried again.
-  func refused() -> Int? {
+  /// How often it was refused by now, or nil if it isn't to be tried again. 0: it couldn't be read, and the next
+  /// look tries that again at once.
+  func refused(isUnread: Bool) -> Int? {
     lock.withLock {
       guard var refused = copy else { return nil }
+      refused.isUnread = isUnread
+      if isUnread, refused.unread < Self.unreadLimit {
+        refused.unread += 1
+        copy = refused
+        return 0
+      }
       refused.next = .now + pauseAfter(tries: refused.tries)
       refused.tries += 1
       copy = refused
       return refused.tries
     }
   }
-  /// Nothing up to `changeCount` is tried again. Answers whether a copy was waiting.
-  @discardableResult func settle(_ changeCount: Int) -> Bool {
-    lock.withLock {
+  /// Nothing up to `changeCount` is tried again. Answers whether a copy was waiting. Its half goes back to `read`, as
+  /// that can still be marked as secret.
+  @discardableResult func settle(_ changeCount: Int, _ read: ReadCopy) -> Bool {
+    let copy = lock.withLock {
       settled = max(settled, changeCount)
       defer { copy = nil }
-      return copy != nil
+      return copy
     }
+    if let copy, copy.isWaiting, let half = copy.half { read.putBack(half) }
+    return copy != nil
   }
 }
 
@@ -351,6 +383,7 @@ final class CaptureService {
     self.captureCurrentOnStart = captureCurrentOnStart
     let handled = HandledCopies(defaults, isKept: captureCurrentOnStart)
     self.handled = handled
+    PasteboardData.isSetUp()
     self.pasteboard = pasteboard
     self.store = store
     self.scheduler = PollScheduler(idleSeconds: Self.hidIdleSeconds)
@@ -367,15 +400,30 @@ final class CaptureService {
           return nil
         }
         refused.begin(polled, isInitial: isInitial, half: first)
+        var isDone = false
+        // It isn't to be tried again, but its half can still be marked as secret.
+        defer { if !isDone, let first, refused.newest == nil { read.putBack(first) } }
         try beforeIngest?()
         let outcome: IngestOutcome?, settings = polled.applying(store.settings)
+        // A copy that couldn't be read is neither empty nor judged. What its types alone decide is asked as always.
+        var asked = settings
+        if first != nil { (asked.paused, asked.ignoreNextCopy) = (false, false) } // the rest of a saved copy is judged then too
+        let needsData = SealedCapture.mayRead(types: snapshot.allTypes, settings: asked)
+        func requireRead() throws {
+          if needsData, polled.matches(snapshot), (snapshot as? any TimedPasteboardSnapshot)?.hasFailed == true { throw UnreadCopy() }
+        }
+        try requireRead()
         if isInitial || first?.isInitial == true && first?.clip == nil {
-          guard polled.matches(snapshot) else { refused.end(); return nil }
+          guard polled.matches(snapshot) else { refused.end(); isDone = true; return nil }
           outcome = try store.ingestInitial(snapshot, context: polled.context)
+          try requireRead()
           read.set(polled, snapshot.allTypes, outcome, missing: store.lastMissing, by: settings, after: first, isInitial: true)
         } else if let first {
-          outcome = try store.ingest(snapshot, polled: polled, completing: first.clip, halfWasOlder: !first.isNewClip,
-                                     missing: first.types == snapshot.allTypes ? first.missing : [])
+          do {
+            outcome = try store.ingest(snapshot, polled: polled, completing: first.clip, halfWasOlder: !first.isNewClip,
+                                       missing: first.types == snapshot.allTypes ? first.missing : [])
+          } catch { refused.judge(snapshot.allTypes, missing: Set(store.lastMissing.map(\.type))); throw error }
+          try requireRead()
           let missing = store.lastMissing
           if first.isNewClip, let clip = first.clip {
             if case .merged(let whole)? = outcome, whole != clip { read.join(clip, into: whole) }
@@ -401,9 +449,11 @@ final class CaptureService {
           if first.isLast { store.endLook() }
         } else {
           outcome = try store.ingest(snapshot, polled: polled)
+          try requireRead()
           read.set(polled, snapshot.allTypes, outcome, missing: store.lastMissing, by: settings)
         }
         refused.end()
+        isDone = true
         switch outcome {
         case .stored(let clip)?, .merged(let clip)?: read.note(polled.changeCount, clip)
         case .skipped(let reason)? where reason.isSecret: read.note(polled.changeCount, nil)
@@ -493,14 +543,22 @@ final class CaptureService {
   /// The person has just confirmed a clear: a copy from before that isn't tried again, or it would come
   /// back behind the clear. One that is being saved now is ahead of it.
   func giveUp() {
-    refused.settle(lastChangeCount)
+    refused.settle(lastChangeCount, read)
     read.clear(lastChangeCount)
   }
 
   /// A copy that is to be saved isn't yet.
   var isSaving: Bool { gate.capturesInFlight > 0 && !unsaved.isEmpty }
   /// A copy is being read or saved, also one that isn't to be kept.
-  var isJudging: Bool { gate.capturesInFlight > 0 }
+  var isJudging: Bool { gate.capturesInFlight > 0 || isUnjudged }
+  /// A saved half got something that a rule can judge, and it couldn't be read, or it came after the store refused the
+  /// rest. Until a rule has judged it, the half goes nowhere. What was judged and only not saved holds up nothing.
+  private var isUnjudged: Bool {
+    guard let copy = refused.newest, let half = copy.half, half.clip != nil else { return false }
+    let (types, count) = LivePasteboardSnapshot.look(at: pasteboard)
+    return count == copy.polled.changeCount
+      && Self.isNewToRules(copy.isUnread ? types : types.subtracting(copy.judged), half, copy.polled.applying(store.settings))
+  }
 
   /// Takes a copy that the poll hasn't seen, and what was added since to one that it has: a mark as
   /// secret can come late, and after a write by Orbit nobody could see it any more.
@@ -509,11 +567,11 @@ final class CaptureService {
     let count = pasteboard.changeCount
     if count == lastChangeCount {
       // Orbit is about to write over it. If the store still refuses it, only the first such write waits.
-      if count != ownChangeCount, let copy = refused.newest, copy.tries > 0, heldUp != count, tryAgain(atOnce: true) {
+      if count != ownChangeCount, let copy = refused.newest, copy.isWaiting, heldUp != count || isUnjudged, tryAgain(atOnce: true) {
         heldUp = count
       } else { lookAgain(beforeWrite: true) }
     } else if count != ownChangeCount { captureNow() }
-    return isSaving ? nil : count
+    return isSaving || isUnjudged ? nil : count
   }
 
   /// The next `look` asks once more for what the copy named and didn't give.
@@ -531,11 +589,11 @@ final class CaptureService {
   private func afterCopies(_ edit: @escaping @Sendable () -> Void) {
     poll()
     let count = lastChangeCount
-    let change: @Sendable () -> Void = { [store, refused, handled] in
+    let change: @Sendable () -> Void = { [store, refused, read, handled] in
       edit()
       let settings = refused.newest?.polled.applying(store.settings) ?? store.settings
       // Nothing is saved from here on, so a copy that the store still refuses stays out for good.
-      if settings.paused || settings.ignoreNextCopy, refused.settle(count) { handled.add(count) }
+      if settings.paused || settings.ignoreNextCopy, refused.settle(count, read) { handled.add(count) }
     }
     guard gate.capturesInFlight > 0 else { return change() }
     workQueue.async { [weak self] in
@@ -725,7 +783,7 @@ final class CaptureService {
       MainActor.assumeIsolated {
         let failure = StorageFailure(error)
         self?.failures += 1
-        guard let self, (self.refused.refused() ?? 1) == 1 else { return }
+        guard let self, (self.refused.refused(isUnread: error is UnreadCopy) ?? (error is UnreadCopy ? 0 : 1)) == 1 else { return }
         self.log.error("ingest failed: \(failure.rawValue, privacy: .public)")
         self.onSaveFailed?(failure)
       }
@@ -744,16 +802,17 @@ final class CaptureService {
   private var openQuestion: Int?
 
   /// Every clipboard capture enters here. Not private so a probe can submit one without polling.
-  /// The pasteboard is read at the poll, on `sealQueue`, not later on `workQueue`: a held capture
-  /// queue (a long index rewrite) would otherwise read it seconds later and keep only the newest
-  /// copy. Not the main thread: a source that renders its data lazily would stall the UI.
+  /// The copy is listed here, on the main thread, which asks its app for nothing. Its data is read at the
+  /// poll, on `sealQueue`, not later on `workQueue`: a held capture queue (a long index rewrite) would
+  /// otherwise read it seconds later and keep only the newest copy. Not on the main thread: a source that
+  /// renders its data lazily would stall the UI.
   /// `isRest`: a look at what came later. A write by Orbit waits for it, whatever comes of it: until then
   /// the clip that it can take back is still there. `marked`: the types, if they say already that it is secret.
   /// `isAsked`: the copy is saved already, and its app has `answerLimit` for the rest, as the person waits for a paste.
   func submit(_ polled: PolledCapture, isRest: Bool = false, marked: Set<String>? = nil, isAsked: Bool = false) {
     let sealed = SealedSnapshotFuture()
     // Such a question takes no room from the next copies.
-    let board = pasteboard, store = store, budget = isAsked ? SealedSnapshotBudget() : sealBudget, count = polled.changeCount
+    let store = store, budget = isAsked ? SealedSnapshotBudget() : sealBudget, count = polled.changeCount
     // Ignore Next Copy covers one copy, so with others in line it isn't known yet which.
     let isFirst = gate.capturesInFlight == 0
     if isFirst { unsaved = [] }
@@ -762,22 +821,34 @@ final class CaptureService {
       let copy = MarkedCopy(changeCount: count, types: marked)
       return coordinator.submitCapture(polled: polled) { copy }
     }
+    let first = LivePasteboardSnapshot(pasteboard), listed = ContinuousClock.now
     // Its app can still be answering long after the paste. The next copies are read meanwhile.
     let queue = isAsked ? DispatchQueue(label: "com.sunnybagal.orbit.capture-ask", qos: .userInitiated) : sealQueue
     if isAsked { openQuestion = count }
     queue.async { [weak self] in
-      let settings = polled.applying(store.settings)
+      // It waited for the copy before. A mark can have come since, and the next copy can be here before anyone looks.
+      // A mark that is listed already says all, and a new list could be the next copy's.
+      let settings = polled.applying(store.settings), isMarked = Self.canTakeBack(first.allTypes, settings, byName: false)
+      let waited = !isMarked && ContinuousClock.now - listed > .milliseconds(5)
+      let copy = waited ? DispatchQueue.main.sync { MainActor.assumeIsolated { self.map { LivePasteboardSnapshot($0.pasteboard) } } } ?? first : first
       var isSkipped = false
-      let snapshot = SealedPasteboardSnapshot.take(
-        board, polledChangeCount: count, settings: settings,
+      var snapshot = SealedPasteboardSnapshot.take(
+        copy, polledChangeCount: count, settings: settings,
         frontmostApp: polled.context.frontmostAppBundleID, budget: budget, onSkip: {
           isSkipped = true
           guard !isRest, isFirst || !settings.ignoreNextCopy else { return }
           DispatchQueue.main.async { MainActor.assumeIsolated { _ = self?.unsaved.remove(count) } }
         })
       // A picture is read only when it is saved, which has no limit. So its app has to give it here. Never a newer copy's.
-      if isAsked, !isSkipped, snapshot.changeCount == count, board.changeCount == count, let type = SealedCapture.chosenImage(types: snapshot.allTypes) {
+      if isAsked, !isSkipped, snapshot.changeCount == count, snapshot.currentChangeCount == count, let type = SealedCapture.chosenImage(types: snapshot.allTypes) {
         _ = snapshot.items.first { $0.types.contains(type) }?.data(forType: type)
+      }
+      // Reading it took a while too. If the next copy is here already, nobody can tell, and it counts as it was read.
+      if !isSkipped, snapshot.changeCount == count {
+        let now = DispatchQueue.main.sync { MainActor.assumeIsolated { self.map { LivePasteboardSnapshot.look(at: $0.pasteboard) } } }
+        if let now, now.changeCount == count, Self.canTakeBack(now.types, settings, byName: false) {
+          snapshot = MarkedCopy(changeCount: count, types: now.types)
+        }
       }
       sealed.set(snapshot)
       if isAsked { DispatchQueue.main.async { MainActor.assumeIsolated { self?.openQuestion = nil } } }
@@ -812,13 +883,15 @@ final class CaptureService {
   /// Not `mayEnd`: a clip is leaving Orbit another way, so the copy is looked at after its last look too.
   /// `beforeWrite`: Orbit is about to write over it. The same, and it is asked for what is missing whenever
   /// that is.
+  /// If the rest of a copy was refused, `tryAgain` sees to that. A mark isn't kept waiting for it: it is all in the types.
   private func lookAgain(mayEnd: Bool = true, beforeWrite: Bool = false) {
-    let newest = read.newest
-    guard scheduler.isStarted, let copy = newest ?? (beforeWrite || !mayEnd ? read.last : nil), copy.polled.changeCount == lastChangeCount else { return }
+    let newest = read.newest, waiting = refused.newest.flatMap { $0.isWaiting && gate.capturesInFlight == 0 ? $0.half : nil }
+    let isRefused = newest == nil && waiting != nil
+    guard scheduler.isStarted, let copy = newest ?? waiting ?? (beforeWrite || !mayEnd ? read.last : nil), copy.polled.changeCount == lastChangeCount else { return }
     let isLast = mayEnd && ContinuousClock.now - copy.read > .milliseconds(100)
-    let board = LivePasteboardSnapshot(pasteboard), types = board.allTypes, settings = copy.polled.applying(store.settings)
+    let (types, count) = LivePasteboardSnapshot.look(at: pasteboard), settings = copy.polled.applying(store.settings)
     // The next copy came just now, and these can be its types. The next poll takes it.
-    guard board.changeCount == copy.polled.changeCount else { return }
+    guard count == copy.polled.changeCount else { return }
     // Its types may have been there and their data not.
     let lacksData = (copy.clip == nil && !copy.isKnown || !copy.missing.isEmpty) && !types.isEmpty
     let isMore = types != copy.types || lacksData && (newest != nil && isLast || beforeWrite && !copy.isAsked)
@@ -827,11 +900,9 @@ final class CaptureService {
     let isCleared = read.isCleared(copy), isOff = settings.paused || settings.ignoreNextCopy || isCleared
     let isMarked = copy.clip != nil && Self.canTakeBack(types, settings, byName: false)
     // A rule could judge what is new. That goes first: it is read however long it takes, also while a question is open.
-    var judged: Set<String> = settings.regexRules.isEmpty ? [] : [PasteboardTypes.plainText]
-    if settings.ignoreAllAppsExceptListed || !settings.ignoredApps.isEmpty { judged.insert(PasteboardTypes.source) }
-    let isJudged = !judged.intersection(types).isSubset(of: copy.known(settings))
-    let again = isMore && (isMarked || isJudged || openQuestion != copy.polled.changeCount) && (!isOff || copy.clip != nil && Self.canTakeBack(types, settings, byName: !isCleared))
-    guard again || isLast else { return }
+    let isJudged = Self.isNewToRules(types, copy, settings)
+    let again = isRefused ? isMarked : isMore && (isMarked || isJudged || openQuestion != copy.polled.changeCount) && (!isOff || copy.clip != nil && Self.canTakeBack(types, settings, byName: !isCleared))
+    guard again || isLast && !isRefused else { return }
     read.finish(copy, again: again, isLast: isLast, isPlaced: again && Self.isPlaced(copy.clip), isAsked: copy.isAsked || beforeWrite && again)
     guard again else { return store.endLook() }
     // Orbit can end while the capture queue is stuck, and the next launch doesn't look at this copy again.
@@ -866,7 +937,7 @@ final class CaptureService {
     let count = copy.polled.changeCount, settings = copy.polled.applying(store.settings)
     guard count == lastChangeCount else { refused.end(); return false }
     guard !settings.paused, !settings.ignoreNextCopy else {
-      if refused.settle(count) { handled.add(count) }
+      if refused.settle(count, read) { handled.add(count) }
       return false
     }
     guard atOnce || ContinuousClock.now >= copy.next else { return false }
@@ -882,9 +953,16 @@ final class CaptureService {
   }
 
   /// Whether these types can say that a copy isn't to be saved: a mark, or a name of its app.
-  private static func canTakeBack(_ types: Set<String>, _ settings: Settings, byName: Bool) -> Bool {
+  nonisolated private static func canTakeBack(_ types: Set<String>, _ settings: Settings, byName: Bool) -> Bool {
     let marks: Set = [PasteboardTypes.concealed, PasteboardTypes.transient, PasteboardTypes.autoGenerated]
     return !types.isDisjoint(with: marks.union(settings.ignoredTypes)) || byName && types.contains(PasteboardTypes.source)
+  }
+
+  /// Whether the copy has a text, or a name of its app, that a rule in force hasn't judged.
+  private static func isNewToRules(_ types: Set<String>, _ copy: ReadCopy.Copy, _ settings: Settings) -> Bool {
+    var judged: Set<String> = settings.regexRules.isEmpty ? [] : [PasteboardTypes.plainText]
+    if settings.ignoreAllAppsExceptListed || !settings.ignoredApps.isEmpty { judged.insert(PasteboardTypes.source) }
+    return !judged.intersection(types).isSubset(of: copy.known(settings))
   }
 
   private static func isPlaced(_ clip: ItemID?) -> Bool {
