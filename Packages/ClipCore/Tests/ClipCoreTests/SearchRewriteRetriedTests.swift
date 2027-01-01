@@ -271,6 +271,48 @@ extension SearchRewriteRetriedTests {
     #expect(try store.isSearchRebuildPending(), "the next launch goes on")
   }
 
+  @Test("a retry that comes due while an earlier one still works takes its place: one piece between two copies, not two")
+  func retryDuringRetry() throws {
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let id = try addMany(), small = inSmallPieces(), copies = Copies()
+    veto.refuse(1)
+    try store.delete(id)
+    pass(2 + 4)
+    veto.countPieces()
+    // The first retry's first piece, and then, before its second, another rewrite fails, as a clear's can. The
+    // queue stands still until the wait after that is over too.
+    queue.suspend()
+    time.move(by: 1)
+    queue.async { [self] in
+      copies.add(veto.pieces)
+      veto.refuse(1)
+      #expect(throws: (any Error).self) { try store.stepSearchIndexRebuild(pages: 1) }
+      #expect(time.waits == [10], "control: a second retry waits")
+      time.move(by: 10)
+      copyAgain(40, copies)
+    }
+    queue.resume()
+    for _ in 0..<100 { queue.sync {} }
+    let pieces = copies.pieces
+    #expect(pieces.first == 1 && pieces.count == 41, "control: the first retry had begun")
+    // Before the second copy each retry does one piece. From then on only the second one works.
+    let between = zip(pieces.dropFirst(), pieces.dropFirst(2)).map { $1 - $0 }
+    #expect(between.reduce(0, +) > 3, "control: many pieces were left")
+    #expect(between.allSatisfy { $0 <= 1 }, "\(between)")
+    pass(60)
+    #expect(try !store.isSearchRebuildPending() && blocks(with: "q") == 0)
+    #expect(!small.isPending)
+  }
+
+  /// Looks at the number of pieces at each turn that a copy would get on the queue.
+  private func copyAgain(_ count: Int, _ copies: Copies) {
+    guard count > 0 else { return }
+    queue.async { [self] in
+      copies.add(veto.pieces)
+      copyAgain(count - 1, copies)
+    }
+  }
+
   @Test("a retry leaves the rest of a Delete Last Hour that failed, and the next launch finishes it")
   func failedHour() throws {
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -307,6 +349,14 @@ extension SearchRewriteRetriedTests {
   }
 
   private func clips() throws -> Int { try store.db.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM item") ?? -1 } }
+}
+
+private final class Copies: @unchecked Sendable {
+  private let lock = NSLock()
+  private var _pieces: [Int] = []
+  /// The rewrite's pieces that were done when each copy had its turn.
+  var pieces: [Int] { lock.withLock { _pieces } }
+  func add(_ pieces: Int) { lock.withLock { _pieces.append(pieces) } }
 }
 
 private final class Seen: @unchecked Sendable {
