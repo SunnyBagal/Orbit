@@ -8,8 +8,9 @@ import Foundation
 ///
 /// - Only a try that failed starts a wait. All failures share one wait, and one try follows it on `queue`.
 /// - Each failed try doubles the wait, from 5 seconds to 10 minutes. So a short read costs seconds. A
-///   connection that never lets go costs 7 tries in the first 11 minutes and 6 an hour after that, and the
-///   text is gone 10 minutes after it does let go, at the latest. Time asleep doesn't count.
+///   connection that never lets go costs 7 tries in the first 11 minutes and 6 an hour after that.
+/// - Ten minutes limit the wait between two tries, not the time until the text is gone. Once the connection
+///   lets go, the next try still has to get its turn on `queue`, and it can fail again. Time asleep doesn't count.
 /// - Nothing is held during a wait. A try on a full disk borrows the reserve for that try only.
 public final class LogEmptier: @unchecked Sendable {
   static let shortestWait: TimeInterval = 5, longestWait: TimeInterval = 600
