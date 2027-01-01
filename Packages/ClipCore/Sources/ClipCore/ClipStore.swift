@@ -2171,7 +2171,8 @@ public final class ClipStore: @unchecked Sendable {
   /// so `SearchIndexRebuilder` or the next launch resumes cleanly.
   ///
   /// `onlyIndex` is for a retry: it leaves the persisted Delete Last Hour batches alone, and on a full disk it
-  /// fails. The reserve is for the first try: with a loan, `removing` also deletes clips and tells of it.
+  /// fails, also while a removal has the reserve's room.
+  /// The reserve is for the first try: with a loan, `removing` also deletes clips and tells of it.
   /// Emptying the log afterwards may borrow it: that deletes nothing.
   @discardableResult
   public func stepSearchIndexRebuild(
@@ -2209,7 +2210,11 @@ public final class ClipStore: @unchecked Sendable {
       try SearchIndex.setRebuildPending(db, false)
       return .completed
     }
-    let outcome = try onlyIndex ? db.write { try merge($0) } : removing { try merge($0) }
+    let outcome = try onlyIndex ? db.write {
+      // Asked in here, where no loan for emptying the log is under way: one that is seen is for a removal.
+      if reserve.isLent { throw StorageFailure.diskFull }
+      return try merge($0)
+    } : removing { try merge($0) }
     switch outcome {
     case .idle:
       break
