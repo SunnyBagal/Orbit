@@ -222,6 +222,8 @@ private final class RefusedCopy: @unchecked Sendable {
     var isUnread = false
     /// What it had when the rules passed it and only the write was refused.
     var judged: Set<String> = []
+    /// What its app had named and not given at that try.
+    var missing: Set<String> = []
     var next = ContinuousClock.now
     /// It was tried, and is still not saved.
     var isWaiting: Bool { tries + unread > 0 }
@@ -240,11 +242,18 @@ private final class RefusedCopy: @unchecked Sendable {
       guard polled.changeCount > settled else { return copy = nil }
       let before = copy?.polled.changeCount == polled.changeCount ? copy : nil
       copy = Copy(polled: polled, isInitial: isInitial, half: half, tries: before?.tries ?? 0, unread: before?.unread ?? 0,
-                  judged: before?.judged ?? [])
+                  judged: before?.judged ?? [], missing: before?.missing ?? [])
     }
   }
-  /// The store refused the copy after its rules had passed it with these types.
-  func judge(_ types: Set<String>) { lock.withLock { copy?.judged = types } }
+  /// The store refused the copy after its rules had passed it with these types. What is `missing` counts as judged only
+  /// if it was missing at the try before too, or an app that never gives it would hold the half for ever.
+  func judge(_ types: Set<String>, missing: Set<String>) {
+    lock.withLock {
+      let before = copy?.missing ?? []
+      copy?.judged = types.subtracting(missing.subtracting(before))
+      copy?.missing = missing
+    }
+  }
   /// Saved, or not to be.
   func end() { lock.withLock { copy = nil } }
   /// How often it was refused by now, or nil if it isn't to be tried again. 0: it couldn't be read, and the next
@@ -413,7 +422,7 @@ final class CaptureService {
           do {
             outcome = try store.ingest(snapshot, polled: polled, completing: first.clip, halfWasOlder: !first.isNewClip,
                                        missing: first.types == snapshot.allTypes ? first.missing : [])
-          } catch { refused.judge(snapshot.allTypes); throw error }
+          } catch { refused.judge(snapshot.allTypes, missing: Set(store.lastMissing.map(\.type))); throw error }
           try requireRead()
           let missing = store.lastMissing
           if first.isNewClip, let clip = first.clip {
